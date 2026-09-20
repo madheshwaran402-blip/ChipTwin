@@ -7,6 +7,10 @@ const FILE_TYPES = [
   { value: 'netlist', label: 'Netlist' },
   { value: 'liberty', label: 'Liberty (.lib)' },
   { value: 'spef', label: 'SPEF (Parasitics)' },
+  { value: 'drc', label: 'DRC Report' },
+  { value: 'lvs', label: 'LVS Report' },
+  { value: 'power', label: 'Power Report' },
+  { value: 'metrics', label: 'Metrics CSV' },
   { value: 'other', label: 'Other' },
 ]
 
