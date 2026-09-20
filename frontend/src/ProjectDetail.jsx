@@ -44,7 +44,7 @@ const DEFAULT_TESTBENCH = `module testbench;
     end
 endmodule`
 
-const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing']
+const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff']
 
 function ProjectDetail() {
   const { id } = useParams()
@@ -78,6 +78,10 @@ function ProjectDetail() {
   const [timingResult, setTimingResult] = useState(null)
   const [timingError, setTimingError] = useState(null)
 
+  const [runningSignoff, setRunningSignoff] = useState(false)
+  const [signoffResult, setSignoffResult] = useState(null)
+  const [signoffError, setSignoffError] = useState(null)
+
   useEffect(() => {
     loadProject()
     loadFiles()
@@ -91,6 +95,7 @@ function ProjectDetail() {
         setProject(data)
         if (data.verilog_code) setVerilogCode(data.verilog_code)
         if (data.testbench_code) setTestbenchCode(data.testbench_code)
+        if (data.signoff_json) setSignoffResult(JSON.parse(data.signoff_json))
         setLoading(false)
       })
       .catch((err) => {
@@ -231,16 +236,33 @@ function ProjectDetail() {
       })
   }
 
+  function handleRunSignoff() {
+    setRunningSignoff(true)
+    setSignoffError(null)
+
+    fetch(`http://localhost:5000/api/projects/${id}/signoff`, { method: 'POST' })
+      .then((res) => res.json())
+      .then((data) => {
+        setRunningSignoff(false)
+        if (data.error) setSignoffError(data.error)
+        else setSignoffResult(data)
+      })
+      .catch((err) => {
+        setRunningSignoff(false)
+        setSignoffError(String(err))
+      })
+  }
+
   if (loading) return <div className="flex-1 p-8 text-gray-500">Loading project...</div>
   if (!project || project.error) return <div className="flex-1 p-8 text-red-500">Project not found.</div>
 
   const meta = project.metadata_json ? JSON.parse(project.metadata_json) : null
 
-  // Status flags for the overview bar
   const hasGds = !!project.render_filename
   const hasSynth = !!project.synth_stats
   const hasSim = !!project.testbench_code
   const hasTiming = !!project.timing_report
+  const hasSignoff = !!project.signoff_json
 
   const StatusBadge = ({ done, label }) => (
     <div className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm ${done ? 'bg-green-50 text-green-700' : 'bg-gray-50 text-gray-400'}`}>
@@ -255,15 +277,14 @@ function ProjectDetail() {
       <p className="text-gray-500 mt-2">Project ID: {project.id}</p>
       <p className="text-gray-500">Created: {project.created_at}</p>
 
-      {/* Status overview */}
       <div className="mt-6 flex flex-wrap gap-3">
         <StatusBadge done={hasGds} label="Layout Uploaded" />
         <StatusBadge done={hasSynth} label="Synthesized" />
         <StatusBadge done={hasSim} label="Simulated" />
         <StatusBadge done={hasTiming} label="Timing Analyzed" />
+        <StatusBadge done={hasSignoff} label="Signoff Checked" />
       </div>
 
-      {/* Tabs */}
       <div className="mt-6 flex gap-1 border-b border-gray-200">
         {TABS.map((tab) => (
           <button
@@ -280,7 +301,6 @@ function ProjectDetail() {
         ))}
       </div>
 
-      {/* Tab content */}
       <div className="mt-6">
         {activeTab === 'Overview' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
@@ -525,6 +545,75 @@ function ProjectDetail() {
                 <pre className="bg-gray-900 text-orange-300 text-xs rounded p-4 overflow-x-auto max-h-96 whitespace-pre-wrap">
                   {timingResult.report}
                 </pre>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'Signoff' && (
+          <div className="bg-white rounded-lg border border-gray-200 p-6">
+            <p className="text-xs text-gray-400 mb-3">
+              Requires DRC/LVS/Power/Metrics files uploaded in the Files tab (any subset works).
+            </p>
+            <button
+              onClick={handleRunSignoff}
+              disabled={runningSignoff}
+              className="bg-teal-600 hover:bg-teal-700 text-white py-2 px-4 rounded text-sm disabled:opacity-50"
+            >
+              {runningSignoff ? 'Checking Signoff...' : 'Run Signoff Check'}
+            </button>
+
+            {signoffError && (
+              <div className="mt-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3">
+                {signoffError}
+              </div>
+            )}
+
+            {signoffResult && (
+              <div className="mt-6 grid grid-cols-2 gap-4">
+                {signoffResult.drc && (
+                  <div className={`rounded-lg p-4 ${signoffResult.drc.violation_count === 0 ? 'bg-green-50' : 'bg-red-50'}`}>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">DRC</h4>
+                    <p className={`text-2xl font-bold ${signoffResult.drc.violation_count === 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      {signoffResult.drc.violation_count} violations
+                    </p>
+                  </div>
+                )}
+
+                {signoffResult.lvs && (
+                  <div className={`rounded-lg p-4 ${signoffResult.lvs.clean ? 'bg-green-50' : 'bg-red-50'}`}>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">LVS</h4>
+                    <p className={`text-2xl font-bold ${signoffResult.lvs.clean ? 'text-green-600' : 'text-red-600'}`}>
+                      {signoffResult.lvs.clean ? 'Clean Match' : `${signoffResult.lvs.total_errors} errors`}
+                    </p>
+                  </div>
+                )}
+
+                {signoffResult.power && (
+                  <div className="bg-gray-50 rounded-lg p-4 col-span-2">
+                    <h4 className="text-sm font-semibold text-gray-700 mb-2">Power Breakdown (Typical Corner)</h4>
+                    <div className="grid grid-cols-4 gap-3 text-sm">
+                      <div><span className="text-gray-500 block text-xs">Internal</span>{(signoffResult.power.internal_w * 1000).toFixed(3)} mW</div>
+                      <div><span className="text-gray-500 block text-xs">Switching</span>{(signoffResult.power.switching_w * 1000).toFixed(3)} mW</div>
+                      <div><span className="text-gray-500 block text-xs">Leakage</span>{(signoffResult.power.leakage_w * 1000).toFixed(6)} mW</div>
+                      <div><span className="text-gray-500 block text-xs font-semibold">Total</span><span className="font-semibold">{(signoffResult.power.total_w * 1000).toFixed(3)} mW</span></div>
+                    </div>
+                  </div>
+                )}
+
+                {signoffResult.metrics && (
+                  <div className="bg-gray-50 rounded-lg p-4 col-span-2">
+                    <h4 className="text-sm font-semibold text-gray-700 mb-2">Design Metrics</h4>
+                    <div className="grid grid-cols-3 gap-3 text-sm">
+                      <div><span className="text-gray-500 block text-xs">Cell Count</span>{signoffResult.metrics.cell_count}</div>
+                      <div><span className="text-gray-500 block text-xs">Die Area</span>{parseFloat(signoffResult.metrics.die_area_mm2).toFixed(5)} mm²</div>
+                      <div><span className="text-gray-500 block text-xs">WNS / TNS</span>{signoffResult.metrics.wns_ns} / {signoffResult.metrics.tns_ns} ns</div>
+                      <div><span className="text-gray-500 block text-xs">Critical Path</span>{signoffResult.metrics.critical_path_ns} ns</div>
+                      <div><span className="text-gray-500 block text-xs">Wire Length</span>{signoffResult.metrics.wire_length} µm</div>
+                      <div><span className="text-gray-500 block text-xs">Vias</span>{signoffResult.metrics.vias}</div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
