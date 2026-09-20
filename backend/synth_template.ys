@@ -1,0 +1,5 @@
+read_verilog {VERILOG_FILE}
+synth -top {TOP_MODULE}
+write_verilog {NETLIST_OUT}
+write_json {JSON_OUT}
+stat

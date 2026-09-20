@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Environment
+eda-env/
+
+# Database
+backend/chiptwin.db
+
+# Uploaded/generated files (large, regenerable, not source code)
+backend/uploads/
+backend/renders/
+backend/synth-runs/
+backend/sim-runs/
+backend/timing-runs/
+
+# Build output
+frontend/dist/
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
