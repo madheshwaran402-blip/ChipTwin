@@ -244,8 +244,12 @@ function ProjectDetail() {
       .then((res) => res.json())
       .then((data) => {
         setRunningSignoff(false)
-        if (data.error) setSignoffError(data.error)
-        else setSignoffResult(data)
+        if (data.error) {
+          setSignoffError(data.error)
+        } else {
+          setSignoffResult(data)
+          loadProject() // refresh so the status badge picks up signoff_json
+        }
       })
       .catch((err) => {
         setRunningSignoff(false)
