@@ -43,8 +43,8 @@ const DEFAULT_TESTBENCH = `module testbench;
         $finish;
     end
 endmodule`
+const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff', 'Run Flow']
 
-const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff']
 
 function ProjectDetail() {
   const { id } = useParams()
@@ -81,6 +81,12 @@ function ProjectDetail() {
   const [runningSignoff, setRunningSignoff] = useState(false)
   const [signoffResult, setSignoffResult] = useState(null)
   const [signoffError, setSignoffError] = useState(null)
+
+  const [flowTopModule, setFlowTopModule] = useState('and_gate')
+  const [flowClockPort, setFlowClockPort] = useState('clk')
+  const [flowClockPeriod, setFlowClockPeriod] = useState('10')
+  const [flowStatus, setFlowStatus] = useState(null)
+  const [flowPolling, setFlowPolling] = useState(false)
 
   useEffect(() => {
     loadProject()
@@ -136,6 +142,52 @@ function ProjectDetail() {
         console.error('Upload failed:', err)
       })
     e.target.value = ''
+  }
+
+  function handleRunFullFlow() {
+    fetch(`http://localhost:5000/api/projects/${id}/run-flow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        verilog_code: verilogCode,
+        top_module: flowTopModule,
+        clock_port: flowClockPort,
+        clock_period: flowClockPeriod,
+      }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) {
+          setFlowStatus({ status: 'failed', log: data.error })
+        } else {
+          setFlowStatus({ status: 'running', log: '' })
+          startPolling()
+        }
+      })
+      .catch((err) => setFlowStatus({ status: 'failed', log: String(err) }))
+  }
+
+  function startPolling() {
+    setFlowPolling(true)
+    const interval = setInterval(() => {
+      fetch(`http://localhost:5000/api/projects/${id}/flow-status`)
+        .then((res) => res.json())
+        .then((data) => {
+          setFlowStatus(data)
+          if (data.status === 'complete' || data.status === 'failed' || data.status === 'import_failed') {
+            clearInterval(interval)
+            setFlowPolling(false)
+            if (data.status === 'complete') {
+              loadProject()
+              loadFiles()
+            }
+          }
+        })
+        .catch(() => {
+          clearInterval(interval)
+          setFlowPolling(false)
+        })
+    }, 5000)
   }
 
   function handleDeleteFile(fileId) {
@@ -618,6 +670,73 @@ function ProjectDetail() {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+        )}
+                {activeTab === 'Run Flow' && (
+          <div className="bg-white rounded-lg border border-gray-200 p-6">
+            <p className="text-xs text-gray-400 mb-4">
+              Runs your design through the complete real RTL-to-GDSII flow (synthesis, floorplan, placement,
+              routing, DRC, LVS, signoff) via OpenLane, then automatically imports every result into this
+              project. Takes 1-5 minutes depending on design complexity.
+            </p>
+
+            <div className="grid grid-cols-3 gap-3 mb-3">
+              <div>
+                <label className="text-sm text-gray-500">Top Module</label>
+                <input
+                  type="text"
+                  value={flowTopModule}
+                  onChange={(e) => setFlowTopModule(e.target.value)}
+                  className="w-full border border-gray-300 rounded px-3 py-2 mt-1 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-sm text-gray-500">Clock Port (blank if none)</label>
+                <input
+                  type="text"
+                  value={flowClockPort}
+                  onChange={(e) => setFlowClockPort(e.target.value)}
+                  className="w-full border border-gray-300 rounded px-3 py-2 mt-1 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-sm text-gray-500">Clock Period (ns)</label>
+                <input
+                  type="text"
+                  value={flowClockPeriod}
+                  onChange={(e) => setFlowClockPeriod(e.target.value)}
+                  className="w-full border border-gray-300 rounded px-3 py-2 mt-1 font-mono text-sm"
+                />
+              </div>
+            </div>
+
+            <button
+              onClick={handleRunFullFlow}
+              disabled={flowPolling}
+              className="bg-red-600 hover:bg-red-700 text-white py-2 px-4 rounded text-sm disabled:opacity-50"
+            >
+              {flowPolling ? 'Flow Running...' : 'Run Full OpenLane Flow'}
+            </button>
+
+            {flowStatus && (
+              <div className="mt-4">
+                <div className={`inline-block px-3 py-1 rounded text-sm font-medium mb-3 ${
+                  flowStatus.status === 'complete' ? 'bg-green-100 text-green-700' :
+                  flowStatus.status === 'failed' || flowStatus.status === 'import_failed' ? 'bg-red-100 text-red-700' :
+                  'bg-yellow-100 text-yellow-700'
+                }`}>
+                  {flowStatus.status}
+                </div>
+                {flowStatus.importedFiles && (
+                  <p className="text-sm text-gray-600 mb-3">
+                    Imported: {flowStatus.importedFiles.join(', ')} — check Overview/Signoff/Timing tabs.
+                  </p>
+                )}
+                <pre className="bg-gray-900 text-red-300 text-xs rounded p-4 overflow-x-auto max-h-96 whitespace-pre-wrap">
+                  {flowStatus.log}
+                </pre>
               </div>
             )}
           </div>
