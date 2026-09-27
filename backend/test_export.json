@@ -1,0 +1,1 @@
+{"cell_name": "TEST_CHIP", "bbox": {"left": 0.0, "bottom": 0.0, "right": 10.0, "top": 10.0}, "layers": [{"layer": 1, "datatype": 0, "polygons": [[[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]]]}, {"layer": 2, "datatype": 0, "polygons": [[[2.0, 2.0], [2.0, 8.0], [8.0, 8.0], [8.0, 2.0]]]}]}

@@ -1,0 +1,6 @@
+{
+  "verilog_code": "module test_gate(input clk, input a, input b, output y); assign y = a | b; endmodule",
+  "top_module": "test_gate",
+  "clock_port": "clk",
+  "clock_period": "10"
+}

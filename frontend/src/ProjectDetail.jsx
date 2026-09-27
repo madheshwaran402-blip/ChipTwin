@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import WaveformViewer from './WaveformViewer'
+import InteractiveLayoutViewer from './InteractiveLayoutViewer'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -361,15 +362,23 @@ function ProjectDetail() {
         {activeTab === 'Overview' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
             <h3 className="text-lg font-semibold text-gray-800 mb-3">Chip Layout</h3>
-            <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 min-h-[300px] flex items-center justify-center">
-              {project.render_filename ? (
-                <img
-                  src={`http://localhost:5000/renders/${project.render_filename}`}
-                  alt="GDS Layout"
-                  className="max-w-full max-h-[400px]"
+                        <div className="border-2 border-dashed border-gray-300 rounded-lg p-4 min-h-[300px]">
+              {project.geometry_filename ? (
+                <InteractiveLayoutViewer
+                  geometryUrl={`http://localhost:5000/geometry/${project.geometry_filename}`}
                 />
+              ) : project.render_filename ? (
+                <div className="flex items-center justify-center h-full">
+                  <img
+                    src={`http://localhost:5000/renders/${project.render_filename}`}
+                    alt="GDS Layout"
+                    className="max-w-full max-h-[400px]"
+                  />
+                </div>
               ) : (
-                <span className="text-gray-400">No GDS layout uploaded yet — see Files tab</span>
+                <div className="flex items-center justify-center h-full">
+                  <span className="text-gray-400">No GDS layout uploaded yet — see Files tab</span>
+                </div>
               )}
             </div>
             {meta && (

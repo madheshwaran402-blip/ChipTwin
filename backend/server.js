@@ -7,6 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { parseVCD } from './parse_vcd.js'
+import { parseDRC, parseLVS, parsePower, parseMetrics } from './parse_signoff.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,10 +25,11 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB cap — generous for GDS/netlist files
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB cap
 })
 
 app.use('/renders', express.static('renders'))
+app.use('/geometry', express.static('geometry'))
 
 const db = new Database('chiptwin.db')
 
@@ -36,11 +38,13 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     render_filename TEXT,
+    geometry_filename TEXT,
     metadata_json TEXT,
     verilog_code TEXT,
     synth_stats TEXT,
     testbench_code TEXT,
     timing_report TEXT,
+    signoff_json TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `)
@@ -64,9 +68,9 @@ const yosysExe = path.join('C:', 'oss-cad-suite', 'bin', 'yosys.exe')
 if (!fs.existsSync('synth-runs')) fs.mkdirSync('synth-runs')
 if (!fs.existsSync('sim-runs')) fs.mkdirSync('sim-runs')
 if (!fs.existsSync('timing-runs')) fs.mkdirSync('timing-runs')
+if (!fs.existsSync('geometry')) fs.mkdirSync('geometry')
 
 // Wraps execFile errors so "tool not found" (ENOENT) becomes a clear message
-// instead of a raw Node error, for any tool call in this file
 function friendlyToolError(error, stderr, stdout, toolName) {
   if (error && error.code === 'ENOENT') {
     return `${toolName} was not found on this machine. Check that it's installed and the path in server.js is correct.`
@@ -155,11 +159,12 @@ app.post('/api/projects/:id/files', (req, res) => {
     if (fileType === 'gds') {
       const renderFilename = `render_${projectId}_${Date.now()}.png`
       const renderPath = path.join('renders', renderFilename)
+      const geometryFilename = `geometry_${projectId}_${Date.now()}.json`
+      const geometryPath = path.join('geometry', geometryFilename)
 
       execFile(pythonExe, ['render_gds.py', filePath, renderPath], (error, stdout, stderr) => {
         if (error) {
           const details = friendlyToolError(error, stderr, stdout, 'KLayout (Python)')
-          // File uploaded fine, but not a valid/renderable GDS — tell the user plainly
           return res.json({
             success: true,
             warning: `File saved, but could not be rendered as a GDS layout: ${details}`,
@@ -175,14 +180,24 @@ app.post('/api/projects/:id/files', (req, res) => {
               metadata = null
             }
           }
-          try {
-            db.prepare(
-              'UPDATE projects SET render_filename = ?, metadata_json = ? WHERE id = ?'
-            ).run(renderFilename, JSON.stringify(metadata), projectId)
-          } catch (e) {
-            return res.status(500).json({ error: 'Failed to save render result', details: e.message })
-          }
-          res.json({ success: true, render_filename: renderFilename, metadata })
+
+          execFile(pythonExe, ['export_gds_json.py', filePath, geometryPath], (err4) => {
+            const finalGeometryFilename = err4 ? null : geometryFilename
+
+            try {
+              db.prepare(
+                'UPDATE projects SET render_filename = ?, metadata_json = ?, geometry_filename = ? WHERE id = ?'
+              ).run(renderFilename, JSON.stringify(metadata), finalGeometryFilename, projectId)
+            } catch (e) {
+              return res.status(500).json({ error: 'Failed to save render result', details: e.message })
+            }
+            res.json({
+              success: true,
+              render_filename: renderFilename,
+              metadata,
+              geometry_filename: finalGeometryFilename,
+            })
+          })
         })
       })
     } else {
@@ -239,7 +254,7 @@ app.post('/api/projects/:id/synthesize', (req, res, next) => {
     try {
       db.prepare('UPDATE projects SET verilog_code = ? WHERE id = ?').run(verilog_code, projectId)
     } catch (e) {
-      // non-fatal, continue
+      // non-fatal
     }
 
     if (error) {
@@ -487,8 +502,234 @@ app.post('/api/projects/:id/timing', (req, res, next) => {
   )
 })
 
-// Global error handler — catches anything not already handled above,
-// so the client always gets JSON, never a raw HTML stack trace
+// ---------- SIGNOFF (DRC / LVS / Power / Metrics) ----------
+
+app.post('/api/projects/:id/signoff', (req, res, next) => {
+  const projectId = req.params.id
+
+  const drcFile = db
+    .prepare("SELECT * FROM project_files WHERE project_id = ? AND file_type = 'drc' ORDER BY id DESC LIMIT 1")
+    .get(projectId)
+  const lvsFile = db
+    .prepare("SELECT * FROM project_files WHERE project_id = ? AND file_type = 'lvs' ORDER BY id DESC LIMIT 1")
+    .get(projectId)
+  const powerFile = db
+    .prepare("SELECT * FROM project_files WHERE project_id = ? AND file_type = 'power' ORDER BY id DESC LIMIT 1")
+    .get(projectId)
+  const metricsFile = db
+    .prepare("SELECT * FROM project_files WHERE project_id = ? AND file_type = 'metrics' ORDER BY id DESC LIMIT 1")
+    .get(projectId)
+
+  if (!drcFile && !lvsFile && !powerFile && !metricsFile) {
+    return res.status(400).json({
+      error: 'No signoff files uploaded yet. Upload DRC, LVS, Power, or Metrics files in the Files tab.',
+    })
+  }
+
+  const result = {}
+
+  try {
+    if (drcFile) {
+      const content = fs.readFileSync(path.join('uploads', drcFile.stored_name), 'utf-8')
+      result.drc = parseDRC(content)
+    }
+    if (lvsFile) {
+      const content = fs.readFileSync(path.join('uploads', lvsFile.stored_name), 'utf-8')
+      result.lvs = parseLVS(content)
+    }
+    if (powerFile) {
+      const content = fs.readFileSync(path.join('uploads', powerFile.stored_name), 'utf-8')
+      result.power = parsePower(content)
+    }
+    if (metricsFile) {
+      const content = fs.readFileSync(path.join('uploads', metricsFile.stored_name), 'utf-8')
+      result.metrics = parseMetrics(content)
+    }
+  } catch (e) {
+    return next(e)
+  }
+
+  try {
+    db.prepare('UPDATE projects SET signoff_json = ? WHERE id = ?').run(JSON.stringify(result), projectId)
+  } catch (e) {
+    // non-fatal
+  }
+
+  res.json({ success: true, ...result })
+})
+
+// ---------- FULL OPENLANE FLOW AUTOMATION ----------
+
+const activeFlows = {} // projectId -> { status, log, importedFiles }
+
+app.post('/api/projects/:id/run-flow', (req, res) => {
+  const projectId = req.params.id
+  const { verilog_code, top_module, clock_port, clock_period, die_area } = req.body
+
+  if (!verilog_code || !top_module) {
+    return res.status(400).json({ error: 'verilog_code and top_module are required' })
+  }
+
+  if (!verilog_code.includes(`module ${top_module}`)) {
+    return res.status(400).json({
+      error: `The Verilog code must contain a module literally named "${top_module}" to match Top Module — OpenLane requires the design name and top module name to match exactly.`,
+    })
+  }
+
+  if (activeFlows[projectId] && activeFlows[projectId].status === 'running') {
+    return res.status(409).json({ error: 'A flow is already running for this project' })
+  }
+
+  activeFlows[projectId] = { status: 'running', log: '', startedAt: Date.now() }
+
+  const configObj = {
+    DESIGN_NAME: top_module,
+    VERILOG_FILES: 'dir::src/*.v',
+    FP_SIZING: 'absolute',
+    DIE_AREA: die_area || '0 0 150 150',
+  }
+  if (clock_port) {
+    configObj.CLOCK_PORT = clock_port
+    configObj.CLOCK_PERIOD = clock_period ? parseFloat(clock_period) : 10
+  }
+
+  const bashScript = `
+mkdir -p ~/OpenLane/designs/${top_module}/src
+cat > ~/OpenLane/designs/${top_module}/src/${top_module}.v << 'CHIPTWIN_EOF'
+${verilog_code}
+CHIPTWIN_EOF
+cat > ~/OpenLane/designs/${top_module}/config.json << 'CHIPTWIN_EOF'
+${JSON.stringify(configObj, null, 4)}
+CHIPTWIN_EOF
+cd ~/OpenLane
+make test TEST_DESIGN=${top_module}
+`.trim()
+
+  execFile(
+    'wsl',
+    ['-e', 'bash', '-c', bashScript],
+    { maxBuffer: 1024 * 1024 * 20 },
+    (error, stdout, stderr) => {
+      activeFlows[projectId].status = error ? 'failed' : 'complete'
+      activeFlows[projectId].log = stdout + (stderr ? '\n' + stderr : '')
+      activeFlows[projectId].finishedAt = Date.now()
+
+      if (!error) {
+        importFlowResults(projectId, top_module)
+      }
+    }
+  )
+
+  res.json({ success: true, message: 'Flow started', top_module })
+})
+
+app.get('/api/projects/:id/flow-status', (req, res) => {
+  const flow = activeFlows[req.params.id]
+  if (!flow) return res.json({ status: 'none' })
+  res.json(flow)
+})
+
+function importFlowResults(projectId, topModule) {
+  activeFlows[projectId].status = 'importing'
+
+  const wslRunPath = `~/OpenLane/designs/${topModule}/runs/openlane_test`
+  const winTargetPath = path.join(__dirname, '..', 'openlane-samples', `auto_${topModule}`)
+
+  const importScript = `
+mkdir -p "${winTargetPath.replace(/\\/g, '/').replace('E:', '/mnt/e')}"
+DEST="${winTargetPath.replace(/\\/g, '/').replace('E:', '/mnt/e')}"
+cp ${wslRunPath}/results/final/gds/${topModule}.gds "$DEST/${topModule}.gds" 2>/dev/null
+cp ${wslRunPath}/results/final/verilog/gl/${topModule}.v "$DEST/${topModule}_netlist.v" 2>/dev/null
+cp ${wslRunPath}/results/final/spef/${topModule}.spef "$DEST/${topModule}.spef" 2>/dev/null
+cp ${wslRunPath}/tmp/synthesis/merged.lib "$DEST/${topModule}.lib" 2>/dev/null
+cp ${wslRunPath}/reports/signoff/drc.rpt "$DEST/${topModule}.drc.rpt" 2>/dev/null
+cp ${wslRunPath}/reports/signoff/*.lvs.rpt "$DEST/${topModule}.lvs.rpt" 2>/dev/null
+cp ${wslRunPath}/reports/signoff/31-rcx_sta.power.rpt "$DEST/${topModule}.power.rpt" 2>/dev/null
+cp ${wslRunPath}/reports/metrics.csv "$DEST/${topModule}.metrics.csv" 2>/dev/null
+echo IMPORT_DONE
+`.trim()
+
+  execFile('wsl', ['-e', 'bash', '-c', importScript], (error, stdout, stderr) => {
+    if (error) {
+      activeFlows[projectId].status = 'import_failed'
+      activeFlows[projectId].importError = stderr || stdout
+      return
+    }
+
+    const fileMap = [
+      { file: `${topModule}.gds`, type: 'gds' },
+      { file: `${topModule}_netlist.v`, type: 'netlist' },
+      { file: `${topModule}.spef`, type: 'spef' },
+      { file: `${topModule}.lib`, type: 'liberty' },
+      { file: `${topModule}.drc.rpt`, type: 'drc' },
+      { file: `${topModule}.lvs.rpt`, type: 'lvs' },
+      { file: `${topModule}.power.rpt`, type: 'power' },
+      { file: `${topModule}.metrics.csv`, type: 'metrics' },
+    ]
+
+    let pending = fileMap.length
+    let gdsRendered = false
+
+    fileMap.forEach(({ file, type }) => {
+      const srcPath = path.join(winTargetPath, file)
+      if (!fs.existsSync(srcPath)) {
+        pending--
+        if (pending === 0) finishImport()
+        return
+      }
+
+      const storedName = `${Date.now()}_${file}`
+      const destPath = path.join('uploads', storedName)
+      fs.copyFileSync(srcPath, destPath)
+
+      db.prepare(
+        'INSERT INTO project_files (project_id, file_type, original_name, stored_name) VALUES (?, ?, ?, ?)'
+      ).run(projectId, type, file, storedName)
+
+      if (type === 'gds') {
+        const renderFilename = `render_${projectId}_${Date.now()}.png`
+        const renderPath = path.join('renders', renderFilename)
+        const geometryFilename = `geometry_${projectId}_${Date.now()}.json`
+        const geometryPath = path.join('geometry', geometryFilename)
+
+        execFile(pythonExe, ['render_gds.py', destPath, renderPath], (err2, out2) => {
+          if (!err2) {
+            execFile(pythonExe, ['inspect_gds.py', destPath], (err3, out3) => {
+              let metadata = null
+              if (!err3) {
+                try { metadata = JSON.parse(out3) } catch (e) {}
+              }
+              execFile(pythonExe, ['export_gds_json.py', destPath, geometryPath], (err5) => {
+                const finalGeometryFilename = err5 ? null : geometryFilename
+                db.prepare(
+                  'UPDATE projects SET render_filename = ?, metadata_json = ?, geometry_filename = ? WHERE id = ?'
+                ).run(renderFilename, JSON.stringify(metadata), finalGeometryFilename, projectId)
+                gdsRendered = true
+                pending--
+                if (pending === 0) finishImport()
+              })
+            })
+          } else {
+            pending--
+            if (pending === 0) finishImport()
+          }
+        })
+      } else {
+        pending--
+        if (pending === 0) finishImport()
+      }
+    })
+
+    function finishImport() {
+      activeFlows[projectId].status = 'complete'
+      activeFlows[projectId].importedFiles = fileMap.map((f) => f.file)
+    }
+
+    if (fileMap.length === 0) finishImport()
+  })
+}
+
+// Global error handler
 app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err)
   res.status(500).json({ error: 'An unexpected server error occurred', details: err.message })
