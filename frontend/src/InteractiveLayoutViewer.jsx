@@ -14,6 +14,7 @@ function InteractiveLayoutViewer({ geometryUrl }) {
   const draggingRef = useRef(false)
   const dragStartRef = useRef({ x: 0, y: 0 })
   const rafRef = useRef(null)
+    const [selectedInfo, setSelectedInfo] = useState(null)
 
   useEffect(() => {
     if (!geometryUrl) return
@@ -145,9 +146,50 @@ function InteractiveLayoutViewer({ geometryUrl }) {
     scheduleDraw()
   }
 
-  function handleMouseUp() {
+    function handleMouseUp(e) {
+    const wasDragging = draggingRef.current
     draggingRef.current = false
+
+    // Treat as a click only if the mouse barely moved (distinguishes click from drag-end)
+    if (!wasDragging) return
+    const dx = Math.abs(e.clientX - (dragStartRef.current.x + transformRef.current.offsetX))
+    const dy = Math.abs(e.clientY - (dragStartRef.current.y + transformRef.current.offsetY))
+    if (dx > 3 || dy > 3) return // was a real drag, not a click
+
+    handleCanvasClick(e)
   }
+
+  function handleCanvasClick(e) {
+    const canvas = canvasRef.current
+    const ctx = canvas.getContext('2d')
+    const rect = canvas.getBoundingClientRect()
+    const mouseX = e.clientX - rect.left
+    const mouseY = e.clientY - rect.top
+    const t = transformRef.current
+
+    ctx.setTransform(t.scale, 0, 0, -t.scale, t.offsetX, t.offsetY)
+
+    // Check topmost (last-drawn) layer first, so overlapping shapes pick the visually top one
+    for (let idx = geometry.layers.length - 1; idx >= 0; idx--) {
+      const layer = geometry.layers[idx]
+      const key = `${layer.layer}/${layer.datatype}`
+      if (!visibleLayers[key]) continue
+
+      const path = pathsRef.current[idx]
+      if (path && ctx.isPointInPath(path, mouseX, mouseY)) {
+        const worldX = (mouseX - t.offsetX) / t.scale
+        const worldY = -(mouseY - t.offsetY) / t.scale
+        setSelectedInfo({
+          layer: layer.layer,
+          datatype: layer.datatype,
+          x: worldX.toFixed(3),
+          y: worldY.toFixed(3),
+        })
+        return
+      }
+    }
+    setSelectedInfo(null) // clicked empty space
+  } 
 
   function toggleLayer(key) {
     setVisibleLayers((v) => ({ ...v, [key]: !v[key] }))
@@ -191,7 +233,7 @@ function InteractiveLayoutViewer({ geometryUrl }) {
           Reset View
         </button>
       </div>
-      <canvas
+            <canvas
         ref={canvasRef}
         width={800}
         height={500}
@@ -202,7 +244,14 @@ function InteractiveLayoutViewer({ geometryUrl }) {
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       />
-      <p className="text-xs text-gray-400 mt-2">Scroll to zoom (centers on cursor), drag to pan.</p>
+      <p className="text-xs text-gray-400 mt-2">Scroll to zoom (centers on cursor), drag to pan, click a shape to inspect it.</p>
+
+      {selectedInfo && (
+        <div className="mt-3 bg-gray-800 text-white rounded p-3 text-sm font-mono">
+          <span className="text-gray-400">Selected shape:</span>{' '}
+          Layer {selectedInfo.layer}/{selectedInfo.datatype} at ({selectedInfo.x}, {selectedInfo.y}) µm
+        </div>
+      )}
     </div>
   )
 }

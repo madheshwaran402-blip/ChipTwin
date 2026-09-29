@@ -8,6 +8,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { parseVCD } from './parse_vcd.js'
 import { parseDRC, parseLVS, parsePower, parseMetrics } from './parse_signoff.js'
+import { generateReportPDF } from './generate_report.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -728,6 +729,59 @@ echo IMPORT_DONE
     if (fileMap.length === 0) finishImport()
   })
 }
+
+// ---------- COMPARISON ----------
+
+app.get('/api/compare', (req, res, next) => {
+  const { a, b } = req.query
+  if (!a || !b) {
+    return res.status(400).json({ error: 'Provide two project IDs as ?a=ID&b=ID' })
+  }
+
+  try {
+    const projectA = db.prepare('SELECT * FROM projects WHERE id = ?').get(a)
+    const projectB = db.prepare('SELECT * FROM projects WHERE id = ?').get(b)
+
+    if (!projectA || !projectB) {
+      return res.status(404).json({ error: 'One or both projects not found' })
+    }
+
+    function extract(project) {
+      const signoff = project.signoff_json ? JSON.parse(project.signoff_json) : {}
+      const metrics = signoff.metrics || {}
+      return {
+        id: project.id,
+        name: project.name,
+        cell_count: metrics.cell_count ?? null,
+        die_area_mm2: metrics.die_area_mm2 ?? null,
+        wns_ns: metrics.wns_ns ?? null,
+        tns_ns: metrics.tns_ns ?? null,
+        critical_path_ns: metrics.critical_path_ns ?? null,
+        wire_length: metrics.wire_length ?? null,
+        vias: metrics.vias ?? null,
+        power_total_mw: signoff.power ? signoff.power.total_w * 1000 : null,
+        drc_violations: signoff.drc ? signoff.drc.violation_count : null,
+        lvs_clean: signoff.lvs ? signoff.lvs.clean : null,
+      }
+    }
+
+    res.json({ a: extract(projectA), b: extract(projectB) })
+  } catch (e) {
+    next(e)
+  }
+})
+
+// ---------- PDF REPORT ----------
+
+app.get('/api/projects/:id/report.pdf', (req, res, next) => {
+  try {
+    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id)
+    if (!project) return res.status(404).json({ error: 'Project not found' })
+    generateReportPDF(project, res)
+  } catch (e) {
+    next(e)
+  }
+})
 
 // Global error handler
 app.use((err, req, res, next) => {

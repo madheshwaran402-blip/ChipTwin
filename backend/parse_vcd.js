@@ -44,5 +44,13 @@ export function parseVCD(vcdPath) {
     }
   }
 
+
+  
   return Object.values(signals)
+}
+
+export function getSignalTimeline(signals, signalName) {
+  const signal = signals.find((s) => s.name === signalName)
+  if (!signal) return null
+  return signal.values.map((v) => ({ time: v.time, value: v.value }))
 }

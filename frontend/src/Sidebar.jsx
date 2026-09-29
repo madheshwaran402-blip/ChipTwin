@@ -73,6 +73,12 @@ function Sidebar() {
       >
         + New Project
       </button>
+            <button
+        onClick={() => navigate('/compare')}
+        className="bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded mb-4 text-sm"
+      >
+        Compare Projects
+      </button>
 
       {backendDown ? (
         <div className="text-red-400 text-xs">

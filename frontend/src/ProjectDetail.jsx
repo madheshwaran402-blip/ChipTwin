@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import WaveformViewer from './WaveformViewer'
 import InteractiveLayoutViewer from './InteractiveLayoutViewer'
+import VirtualHardwareLab from './VirtualHardwareLab'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -88,6 +89,8 @@ function ProjectDetail() {
   const [flowClockPeriod, setFlowClockPeriod] = useState('10')
   const [flowStatus, setFlowStatus] = useState(null)
   const [flowPolling, setFlowPolling] = useState(false)
+
+  const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff', 'Run Flow', 'Virtual Lab']
 
   useEffect(() => {
     loadProject()
@@ -334,12 +337,18 @@ function ProjectDetail() {
       <p className="text-gray-500 mt-2">Project ID: {project.id}</p>
       <p className="text-gray-500">Created: {project.created_at}</p>
 
-      <div className="mt-6 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-3">
         <StatusBadge done={hasGds} label="Layout Uploaded" />
         <StatusBadge done={hasSynth} label="Synthesized" />
         <StatusBadge done={hasSim} label="Simulated" />
         <StatusBadge done={hasTiming} label="Timing Analyzed" />
         <StatusBadge done={hasSignoff} label="Signoff Checked" />
+        <a
+          href={`http://localhost:5000/api/projects/${id}/report.pdf`}
+          className="ml-auto bg-gray-800 hover:bg-gray-900 text-white text-sm py-2 px-4 rounded"
+        >
+          Download PDF Report
+        </a>
       </div>
 
       <div className="mt-6 flex gap-1 border-b border-gray-200">
@@ -748,6 +757,15 @@ function ProjectDetail() {
                 </pre>
               </div>
             )}
+          </div>
+        )}
+                {activeTab === 'Virtual Lab' && (
+          <div className="bg-white rounded-lg border border-gray-200 p-6">
+            <h3 className="text-lg font-semibold text-gray-800 mb-1">Virtual Hardware Lab</h3>
+            <p className="text-xs text-gray-400 mb-4">
+              Connect a simulated signal to a virtual LED and watch it respond as the simulation plays back.
+            </p>
+            <VirtualHardwareLab waveform={simResult?.waveform} />
           </div>
         )}
       </div>
