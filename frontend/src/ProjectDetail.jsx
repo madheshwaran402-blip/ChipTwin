@@ -3,6 +3,8 @@ import { useParams } from 'react-router-dom'
 import WaveformViewer from './WaveformViewer'
 import InteractiveLayoutViewer from './InteractiveLayoutViewer'
 import VirtualHardwareLab from './VirtualHardwareLab'
+import PinMapper from './PinMapper'
+import SystemView from './SystemView'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -91,6 +93,10 @@ function ProjectDetail() {
   const [flowPolling, setFlowPolling] = useState(false)
 
   const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff', 'Run Flow', 'Virtual Lab']
+
+    const [pinMap, setPinMap] = useState(null)
+  const [mappedPorts, setMappedPorts] = useState([])
+  const [labView, setLabView] = useState('system')
 
   useEffect(() => {
     loadProject()
@@ -763,9 +769,62 @@ function ProjectDetail() {
           <div className="bg-white rounded-lg border border-gray-200 p-6">
             <h3 className="text-lg font-semibold text-gray-800 mb-1">Virtual Hardware Lab</h3>
             <p className="text-xs text-gray-400 mb-4">
-              Connect a simulated signal to a virtual LED and watch it respond as the simulation plays back.
+              Define your chip's pins, connect them to virtual peripherals, and run the whole system together.
             </p>
-            <VirtualHardwareLab waveform={simResult?.waveform} />
+
+            <div className="flex gap-1 mb-4 border-b border-gray-200">
+              <button
+                onClick={() => setLabView('pins')}
+                className={`px-3 py-2 text-sm font-medium border-b-2 ${
+                  labView === 'pins' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+                }`}
+              >
+                Pin Map
+              </button>
+              <button
+                onClick={() => setLabView('system')}
+                className={`px-3 py-2 text-sm font-medium border-b-2 ${
+                  labView === 'system' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+                }`}
+              >
+                System View
+              </button>
+              <button
+                onClick={() => setLabView('single')}
+                className={`px-3 py-2 text-sm font-medium border-b-2 ${
+                  labView === 'single' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+                }`}
+              >
+                Single Signal
+              </button>
+            </div>
+
+            {labView === 'pins' && (
+              <PinMapper
+                projectId={id}
+                onSaved={(map, ports) => {
+                  setPinMap(map)
+                  setMappedPorts(ports)
+                  setLabView('system')
+                }}
+              />
+            )}
+
+            {labView === 'system' && (
+              <>
+                {!pinMap ? (
+                  <div className="text-gray-400 text-sm">
+                    Go to "Pin Map" first to define and connect your chip's pins.
+                  </div>
+                ) : (
+                  <SystemView waveform={simResult?.waveform} pinMap={pinMap} ports={mappedPorts} />
+                )}
+              </>
+            )}
+
+            {labView === 'single' && (
+              <VirtualHardwareLab waveform={simResult?.waveform} />
+            )}
           </div>
         )}
       </div>

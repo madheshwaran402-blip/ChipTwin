@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url'
 import { parseVCD } from './parse_vcd.js'
 import { parseDRC, parseLVS, parsePower, parseMetrics } from './parse_signoff.js'
 import { generateReportPDF } from './generate_report.js'
+import { parsePorts } from './parse_ports.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -46,6 +47,7 @@ db.exec(`
     testbench_code TEXT,
     timing_report TEXT,
     signoff_json TEXT,
+    pin_map_json TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `)
@@ -781,6 +783,175 @@ app.get('/api/projects/:id/report.pdf', (req, res, next) => {
   } catch (e) {
     next(e)
   }
+})
+
+// ---------- PIN MAPPING ----------
+
+app.get('/api/projects/:id/pins', (req, res, next) => {
+  try {
+    const project = db.prepare('SELECT verilog_code FROM projects WHERE id = ?').get(req.params.id)
+    if (!project || !project.verilog_code) {
+      return res.status(400).json({ error: 'This project has no saved Verilog code yet' })
+    }
+
+    const moduleMatch = project.verilog_code.match(/module\s+(\w+)/)
+    if (!moduleMatch) {
+      return res.status(400).json({ error: 'Could not find a module name in the saved Verilog' })
+    }
+
+    const ports = parsePorts(project.verilog_code, moduleMatch[1])
+    if (ports.length === 0) {
+      return res.status(400).json({ error: 'No ports found — check the Verilog syntax' })
+    }
+
+    res.json({ module_name: moduleMatch[1], ports })
+  } catch (e) {
+    next(e)
+  }
+})
+
+app.post('/api/projects/:id/pin-map', (req, res, next) => {
+  try {
+    const { pin_map } = req.body
+    if (!pin_map) {
+      return res.status(400).json({ error: 'pin_map is required' })
+    }
+    db.prepare('UPDATE projects SET pin_map_json = ? WHERE id = ?').run(
+      JSON.stringify(pin_map),
+      req.params.id
+    )
+    res.json({ success: true })
+  } catch (e) {
+    next(e)
+  }
+})
+
+// ---------- QUICK TEST (simulated sensor inputs → auto testbench → run) ----------
+
+app.post('/api/projects/:id/quick-test', (req, res, next) => {
+  const projectId = req.params.id
+  const { input_values } = req.body // e.g. { clk: "clock", reset: "0", a: "25", op: "00" }
+
+  let project
+  try {
+    project = db.prepare('SELECT verilog_code FROM projects WHERE id = ?').get(projectId)
+  } catch (e) {
+    return next(e)
+  }
+
+  if (!project || !project.verilog_code) {
+    return res.status(400).json({ error: 'No saved Verilog code for this project' })
+  }
+
+  const moduleMatch = project.verilog_code.match(/module\s+(\w+)/)
+  if (!moduleMatch) {
+    return res.status(400).json({ error: 'Could not find module name' })
+  }
+  const topModule = moduleMatch[1]
+
+  let ports
+  try {
+    ports = parsePorts(project.verilog_code, topModule)
+  } catch (e) {
+    return next(e)
+  }
+
+  const inputs = ports.filter((p) => p.direction === 'input')
+  const outputs = ports.filter((p) => p.direction === 'output')
+
+  if (inputs.length === 0) {
+    return res.status(400).json({ error: 'This module has no input ports to drive' })
+  }
+
+  // Build a minimal auto-generated testbench: declare regs for inputs, wires for outputs,
+  // instantiate the module, set each input to its given value (or toggle it if marked "clock"),
+  // hold for a bit, display the outputs.
+  const regDecls = inputs
+    .map((p) => `    reg ${p.width > 1 ? `[${p.width - 1}:0] ` : ''}${p.name};`)
+    .join('\n')
+  const wireDecls = outputs
+    .map((p) => `    wire ${p.width > 1 ? `[${p.width - 1}:0] ` : ''}${p.name};`)
+    .join('\n')
+  const portConnections = ports.map((p) => `.${p.name}(${p.name})`).join(', ')
+
+  const clockInputs = inputs.filter((p) => (input_values[p.name] || '').toLowerCase() === 'clock')
+  const clockGen = clockInputs
+    .map((p) => `    initial ${p.name} = 0;\n    always #5 ${p.name} = ~${p.name};`)
+    .join('\n')
+
+  const nonClockInits = inputs
+    .filter((p) => !clockInputs.includes(p))
+    .map((p) => {
+      const val = input_values[p.name] ?? '0'
+      return `        ${p.name} = ${p.width}'b${val.padStart(p.width, '0')};`
+    })
+    .join('\n')
+
+  const outputDisplays = outputs.map((p) => `%s=%b`.replace('%s', p.name)).join(' ')
+  const outputArgs = outputs.map((p) => p.name).join(', ')
+
+  const testbenchCode = `
+module quicktest_tb;
+${regDecls}
+${wireDecls}
+
+    ${topModule} uut (${portConnections});
+
+${clockGen}
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, quicktest_tb);
+
+${nonClockInits}
+        #20;
+        $display("${outputDisplays}", ${outputArgs});
+        #10;
+        $finish;
+    end
+endmodule
+`.trim()
+
+  let runDir
+  try {
+    runDir = path.join('sim-runs', `qt_${projectId}_${Date.now()}`)
+    fs.mkdirSync(runDir)
+    fs.writeFileSync(path.join(runDir, 'design.v'), project.verilog_code)
+    fs.writeFileSync(path.join(runDir, 'testbench.v'), testbenchCode)
+  } catch (e) {
+    return next(e)
+  }
+
+  execFile(
+    iverilogExe,
+    ['-o', 'sim.out', 'design.v', 'testbench.v'],
+    { cwd: runDir },
+    (compileError, compileStdout, compileStderr) => {
+      if (compileError) {
+        const details = friendlyToolError(compileError, compileStderr, compileStdout, 'Icarus Verilog')
+        return res.status(400).json({ error: 'Quick test compilation failed', details, testbench: testbenchCode })
+      }
+
+      execFile(vvpExe, ['sim.out'], { cwd: runDir }, (runError, runStdout, runStderr) => {
+        if (runError) {
+          const details = friendlyToolError(runError, runStderr, runStdout, 'Icarus Verilog (vvp)')
+          return res.status(400).json({ error: 'Quick test run failed', details, testbench: testbenchCode })
+        }
+
+        let waveform = null
+        const vcdPath = path.join(runDir, 'wave.vcd')
+        if (fs.existsSync(vcdPath)) {
+          try {
+            waveform = parseVCD(vcdPath)
+          } catch (e) {
+            waveform = null
+          }
+        }
+
+        res.json({ success: true, output: runStdout, waveform, testbench: testbenchCode })
+      })
+    }
+  )
 })
 
 // Global error handler
