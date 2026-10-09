@@ -1,11 +1,9 @@
 import PDFDocument from 'pdfkit'
 
-export function generateReportPDF(project, res) {
+// Builds the PDF into any writable stream (HTTP response OR a zip entry)
+export function buildReportPDF(project, outputStream) {
   const doc = new PDFDocument({ margin: 50 })
-
-  res.setHeader('Content-Type', 'application/pdf')
-  res.setHeader('Content-Disposition', `attachment; filename="${project.name}_signoff_report.pdf"`)
-  doc.pipe(res)
+  doc.pipe(outputStream)
 
   // Header
   doc.fontSize(22).font('Helvetica-Bold').text('ChipTwin Signoff Report', { align: 'center' })
@@ -92,4 +90,11 @@ export function generateReportPDF(project, res) {
   )
 
   doc.end()
+}
+
+// Original behavior: stream the PDF straight to the browser as a download
+export function generateReportPDF(project, res) {
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `attachment; filename="${project.name}_signoff_report.pdf"`)
+  buildReportPDF(project, res)
 }

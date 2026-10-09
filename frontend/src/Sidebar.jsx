@@ -59,7 +59,7 @@ function Sidebar() {
   }
 
   return (
-    <div className="w-64 bg-gray-900 text-white flex flex-col p-4">
+    <div className="w-64 bg-gray-900 text-white flex flex-col p-4 overflow-y-auto">
       <h1
         className="text-xl font-bold mb-8 cursor-pointer"
         onClick={() => navigate('/')}
@@ -68,12 +68,20 @@ function Sidebar() {
       </h1>
 
       <button
+        onClick={() => navigate('/design')}
+        className="bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded mb-3 text-sm"
+      >
+        Design Studio
+      </button>
+
+      <button
         onClick={() => setShowForm(true)}
-        className="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded mb-4"
+        className="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded mb-3"
       >
         + New Project
       </button>
-            <button
+
+      <button
         onClick={() => navigate('/compare')}
         className="bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded mb-4 text-sm"
       >

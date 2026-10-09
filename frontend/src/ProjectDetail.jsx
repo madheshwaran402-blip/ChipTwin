@@ -109,7 +109,15 @@ function ProjectDetail() {
       .then((res) => res.json())
       .then((data) => {
         setProject(data)
-        if (data.verilog_code) setVerilogCode(data.verilog_code)
+                if (data.verilog_code) {
+          setVerilogCode(data.verilog_code)
+          const m = data.verilog_code.match(/module\s+(\w+)/)
+          if (m) {
+            setTopModule(m[1])
+            setFlowTopModule(m[1])
+            setTimingTopModule(m[1])
+          }
+        }
         if (data.testbench_code) setTestbenchCode(data.testbench_code)
         if (data.signoff_json) setSignoffResult(JSON.parse(data.signoff_json))
         setLoading(false)
@@ -349,12 +357,20 @@ function ProjectDetail() {
         <StatusBadge done={hasSim} label="Simulated" />
         <StatusBadge done={hasTiming} label="Timing Analyzed" />
         <StatusBadge done={hasSignoff} label="Signoff Checked" />
-        <a
-          href={`http://localhost:5000/api/projects/${id}/report.pdf`}
-          className="ml-auto bg-gray-800 hover:bg-gray-900 text-white text-sm py-2 px-4 rounded"
-        >
-          Download PDF Report
-        </a>
+                <div className="ml-auto flex gap-2">
+          <a
+            href={`http://localhost:5000/api/projects/${id}/report.pdf`}
+            className="bg-gray-800 hover:bg-gray-900 text-white text-sm py-2 px-4 rounded"
+          >
+            Download PDF Report
+          </a>
+          <a
+            href={`http://localhost:5000/api/projects/${id}/export.zip`}
+            className="bg-indigo-700 hover:bg-indigo-800 text-white text-sm py-2 px-4 rounded"
+          >
+            Export Package (ZIP)
+          </a>
+        </div>
       </div>
 
       <div className="mt-6 flex gap-1 border-b border-gray-200">

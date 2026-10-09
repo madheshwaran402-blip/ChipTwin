@@ -8,8 +8,11 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { parseVCD } from './parse_vcd.js'
 import { parseDRC, parseLVS, parsePower, parseMetrics } from './parse_signoff.js'
-import { generateReportPDF } from './generate_report.js'
+import { generateReportPDF, buildReportPDF } from './generate_report.js'
+import archiver from 'archiver'
+import { PassThrough } from 'stream'
 import { parsePorts } from './parse_ports.js'
+import { TEMPLATES, generateDesign } from './design_templates.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -952,6 +955,138 @@ endmodule
       })
     }
   )
+})
+
+// ---------- EXPORT PACKAGE (ZIP) ----------
+
+app.get('/api/projects/:id/export.zip', (req, res, next) => {
+  try {
+    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id)
+    if (!project) return res.status(404).json({ error: 'Project not found' })
+
+    const files = db
+      .prepare('SELECT * FROM project_files WHERE project_id = ? ORDER BY id DESC')
+      .all(req.params.id)
+
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${project.name}_chiptwin_package.zip"`
+    )
+
+    const archive = archiver('zip', { zlib: { level: 9 } })
+    archive.on('error', (err) => next(err))
+    archive.pipe(res)
+
+    const included = []
+
+    // RTL + testbench saved in the project
+    if (project.verilog_code) {
+      archive.append(project.verilog_code, { name: 'rtl/design.v' })
+      included.push('rtl/design.v')
+    }
+    if (project.testbench_code) {
+      archive.append(project.testbench_code, { name: 'tb/testbench.v' })
+      included.push('tb/testbench.v')
+    }
+
+    // Most recent Yosys netlist produced from the in-app Synthesize button
+    try {
+      const runs = fs
+        .readdirSync('synth-runs')
+        .filter((f) => f.startsWith(`run_${project.id}_`))
+        .sort()
+      if (runs.length > 0) {
+        const netlistPath = path.join('synth-runs', runs[runs.length - 1], 'netlist.v')
+        if (fs.existsSync(netlistPath)) {
+          archive.file(netlistPath, { name: 'netlist/yosys_synth_netlist.v' })
+          included.push('netlist/yosys_synth_netlist.v')
+        }
+      }
+    } catch (e) {
+      // no synthesis runs yet — skip silently
+    }
+
+    // Uploaded / auto-imported OpenLane files: only the most recent file of each known type
+    const folderByType = {
+      gds: 'layout',
+      netlist: 'netlist',
+      liberty: 'timing',
+      spef: 'timing',
+      drc: 'signoff',
+      lvs: 'signoff',
+      power: 'signoff',
+      metrics: 'signoff',
+    }
+    const seenTypes = new Set()
+    files.forEach((f) => {
+      const known = folderByType[f.file_type]
+      if (known) {
+        if (seenTypes.has(f.file_type)) return // files are newest-first, skip older duplicates
+        seenTypes.add(f.file_type)
+      }
+      const folder = known || 'other'
+      const filePath = path.join('uploads', f.stored_name)
+      if (fs.existsSync(filePath)) {
+        archive.file(filePath, { name: `${folder}/${f.original_name}` })
+        included.push(`${folder}/${f.original_name}`)
+      }
+    })
+
+    // PDF report generated on the fly into the zip
+    const pdfStream = new PassThrough()
+    buildReportPDF(project, pdfStream)
+    archive.append(pdfStream, { name: 'reports/signoff_report.pdf' })
+    included.push('reports/signoff_report.pdf')
+
+    // Manifest
+    const manifest = [
+      `ChipTwin Export Package`,
+      `Project: ${project.name}`,
+      `Exported: ${new Date().toISOString()}`,
+      ``,
+      `Contents:`,
+      ...included.map((n) => `  - ${n}`),
+      ``,
+      `Notes:`,
+      `  - Layout/signoff files come from a real OpenLane (sky130) run, when one was uploaded or run for this project.`,
+      `  - This package is a verification artifact bundle. It has NOT been submitted for fabrication.`,
+      `  - Missing folders mean that stage was not run/uploaded for this project.`,
+    ].join('\n')
+    archive.append(manifest, { name: 'README.txt' })
+
+    archive.finalize()
+  } catch (e) {
+    next(e)
+  }
+})
+
+// ---------- DESIGN STUDIO ----------
+
+app.get('/api/design/templates', (req, res) => {
+  res.json(TEMPLATES)
+})
+
+app.post('/api/design/generate', (req, res) => {
+  const { template, params } = req.body
+  const result = generateDesign(template, params)
+  if (result.error) return res.status(400).json({ error: result.error })
+  res.json(result)
+})
+
+app.post('/api/design/create', (req, res, next) => {
+  try {
+    const { name, verilog_code, testbench_code } = req.body
+    if (!name || name.trim() === '' || !verilog_code) {
+      return res.status(400).json({ error: 'A project name and Verilog code are required' })
+    }
+    const result = db
+      .prepare('INSERT INTO projects (name, verilog_code, testbench_code) VALUES (?, ?, ?)')
+      .run(name.trim(), verilog_code, testbench_code || null)
+    res.status(201).json(db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid))
+  } catch (e) {
+    next(e)
+  }
 })
 
 // Global error handler
