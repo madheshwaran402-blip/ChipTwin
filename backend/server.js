@@ -42,18 +42,33 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    render_filename TEXT,
-    geometry_filename TEXT,
-    metadata_json TEXT,
-    verilog_code TEXT,
-    synth_stats TEXT,
-    testbench_code TEXT,
-    timing_report TEXT,
-    signoff_json TEXT,
-    pin_map_json TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `)
+
+// Safe schema migrations: add any missing column instead of deleting chiptwin.db.
+// To add a new column in the future, add one line to PROJECT_COLUMNS and restart the backend.
+function ensureColumn(table, column, type) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all()
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    console.log(`Migration: added ${table}.${column}`)
+  }
+}
+
+const PROJECT_COLUMNS = [
+  ['render_filename', 'TEXT'],
+  ['geometry_filename', 'TEXT'],
+  ['metadata_json', 'TEXT'],
+  ['verilog_code', 'TEXT'],
+  ['synth_stats', 'TEXT'],
+  ['testbench_code', 'TEXT'],
+  ['timing_report', 'TEXT'],
+  ['signoff_json', 'TEXT'],
+  ['pin_map_json', 'TEXT'],
+  ['spec_json', 'TEXT'],
+]
+PROJECT_COLUMNS.forEach(([column, type]) => ensureColumn('projects', column, type))
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS project_files (
@@ -1033,6 +1048,32 @@ app.get('/api/projects/:id/export.zip', (req, res, next) => {
       }
     })
 
+    // Design Studio specification, if this project was created there
+    if (project.spec_json) {
+      try {
+        const spec = JSON.parse(project.spec_json)
+        const specLines = [
+          `# ${spec.title}`,
+          '',
+          spec.summary,
+          '',
+          '## Inputs',
+          ...spec.inputs.map((p) => `- \`${p.name}\` [${p.width}-bit]: ${p.description}`),
+          '',
+          '## Outputs',
+          ...spec.outputs.map((p) => `- \`${p.name}\` [${p.width}-bit]: ${p.description}`),
+          '',
+          '## Behavior',
+          ...spec.behavior.map((b) => `- ${b}`),
+          '',
+        ]
+        archive.append(specLines.join('\n'), { name: 'spec/specification.md' })
+        included.push('spec/specification.md')
+      } catch (e) {
+        // malformed spec, skip it
+      }
+    }
+
     // PDF report generated on the fly into the zip
     const pdfStream = new PassThrough()
     buildReportPDF(project, pdfStream)
@@ -1076,17 +1117,170 @@ app.post('/api/design/generate', (req, res) => {
 
 app.post('/api/design/create', (req, res, next) => {
   try {
-    const { name, verilog_code, testbench_code } = req.body
+    const { name, verilog_code, testbench_code, spec } = req.body
     if (!name || name.trim() === '' || !verilog_code) {
       return res.status(400).json({ error: 'A project name and Verilog code are required' })
     }
     const result = db
-      .prepare('INSERT INTO projects (name, verilog_code, testbench_code) VALUES (?, ?, ?)')
-      .run(name.trim(), verilog_code, testbench_code || null)
+      .prepare(
+        'INSERT INTO projects (name, verilog_code, testbench_code, spec_json) VALUES (?, ?, ?, ?)'
+      )
+      .run(name.trim(), verilog_code, testbench_code || null, spec ? JSON.stringify(spec) : null)
     res.status(201).json(db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid))
   } catch (e) {
     next(e)
   }
+})
+
+// ---------- LIVE TEST (interactive virtual inputs) ----------
+
+app.post('/api/projects/:id/live-test', (req, res, next) => {
+  const projectId = req.params.id
+  const input_values = req.body.input_values || {}
+
+  let project
+  try {
+    project = db.prepare('SELECT verilog_code FROM projects WHERE id = ?').get(projectId)
+  } catch (e) {
+    return next(e)
+  }
+  if (!project || !project.verilog_code) {
+    return res.status(400).json({ error: 'No saved Verilog code for this project' })
+  }
+
+  const moduleMatch = project.verilog_code.match(/module\s+(\w+)/)
+  if (!moduleMatch) {
+    return res.status(400).json({ error: 'Could not find a module name in the saved Verilog' })
+  }
+  const topModule = moduleMatch[1]
+  const ports = parsePorts(project.verilog_code, topModule)
+  const inputs = ports.filter((p) => p.direction === 'input')
+  const outputs = ports.filter((p) => p.direction === 'output')
+  if (outputs.length === 0) {
+    return res.status(400).json({ error: 'This design has no output ports to observe' })
+  }
+
+  const isClock = (n) => /clk|clock/i.test(n)
+  const isResetHigh = (n) => /^(reset|rst)$/i.test(n)
+  const isResetLow = (n) => /^(rst_n|resetn|reset_n|rstn|nrst)$/i.test(n)
+
+  const toBits = (p, raw) => {
+    let bits = String(raw ?? '0').replace(/[^01]/g, '')
+    if (bits === '') bits = '0'
+    return `${p.width}'b${bits.slice(-p.width).padStart(p.width, '0')}`
+  }
+
+  const regDecls = inputs
+    .map((p) => `    reg ${p.width > 1 ? `[${p.width - 1}:0] ` : ''}${p.name};`)
+    .join('\n')
+  const wireDecls = outputs
+    .map((p) => `    wire ${p.width > 1 ? `[${p.width - 1}:0] ` : ''}${p.name};`)
+    .join('\n')
+  const portConnections = ports.map((p) => `.${p.name}(${p.name})`).join(', ')
+
+  const clockGen = inputs
+    .filter((p) => isClock(p.name))
+    .map((p) => `    initial ${p.name} = 0;\n    always #5 ${p.name} = ~${p.name};`)
+    .join('\n')
+
+  // Reset ports get a pulse at the start (released at t=12) unless the user chose "hold".
+  const initLines = []
+  const releaseLines = []
+  inputs
+    .filter((p) => !isClock(p.name))
+    .forEach((p) => {
+      const hold = input_values[p.name] === 'hold'
+      if (isResetHigh(p.name)) {
+        initLines.push(`        ${p.name} = ${p.width}'d1;`)
+        releaseLines.push(`        ${p.name} = ${p.width}'d${hold ? 1 : 0};`)
+      } else if (isResetLow(p.name)) {
+        initLines.push(`        ${p.name} = ${p.width}'d0;`)
+        releaseLines.push(`        ${p.name} = ${p.width}'d${hold ? 0 : 1};`)
+      } else {
+        initLines.push(`        ${p.name} = ${toBits(p, input_values[p.name])};`)
+      }
+    })
+
+  const outputDisplays = outputs.map((p) => `${p.name}=%b`).join(' ')
+  const outputArgs = outputs.map((p) => p.name).join(', ')
+
+  const testbenchCode = `
+module live_tb;
+${regDecls}
+${wireDecls}
+
+    ${topModule} uut (${portConnections});
+
+${clockGen}
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, live_tb);
+
+${initLines.join('\n')}
+        #12;
+${releaseLines.join('\n')}
+        #60;
+        $display("${outputDisplays}", ${outputArgs});
+        #10;
+        $finish;
+    end
+endmodule
+`.trim()
+
+  let runDir
+  try {
+    runDir = path.join(
+      'sim-runs',
+      `live_${projectId}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+    )
+    fs.mkdirSync(runDir)
+    fs.writeFileSync(path.join(runDir, 'design.v'), project.verilog_code)
+    fs.writeFileSync(path.join(runDir, 'testbench.v'), testbenchCode)
+  } catch (e) {
+    return next(e)
+  }
+
+  execFile(
+    iverilogExe,
+    ['-o', 'sim.out', 'design.v', 'testbench.v'],
+    { cwd: runDir },
+    (compileError, compileStdout, compileStderr) => {
+      if (compileError) {
+        const details = friendlyToolError(compileError, compileStderr, compileStdout, 'Icarus Verilog')
+        return res.status(400).json({ error: 'Live test compilation failed', details, testbench: testbenchCode })
+      }
+
+      execFile(vvpExe, ['sim.out'], { cwd: runDir }, (runError, runStdout, runStderr) => {
+        if (runError) {
+          const details = friendlyToolError(runError, runStderr, runStdout, 'Icarus Verilog (vvp)')
+          return res.status(400).json({ error: 'Live test run failed', details, testbench: testbenchCode })
+        }
+
+        // Pull "name=bits" pairs out of the $display line
+        const parsedOutputs = {}
+        runStdout.split(/\s+/).forEach((tok) => {
+          const m = tok.match(/^(\w+)=([01xzXZ]+)$/)
+          if (m) parsedOutputs[m[1]] = m[2].toLowerCase()
+        })
+
+        let waveform = null
+        const vcdPath = path.join(runDir, 'wave.vcd')
+        if (fs.existsSync(vcdPath)) {
+          try {
+            waveform = parseVCD(vcdPath)
+          } catch (e) {
+            waveform = null
+          }
+        }
+
+        res.json({ success: true, outputs: parsedOutputs, waveform })
+
+        // These runs are tiny and happen on every click, so clean them up
+        fs.rm(runDir, { recursive: true, force: true }, () => {})
+      })
+    }
+  )
 })
 
 // Global error handler

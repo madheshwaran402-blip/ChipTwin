@@ -30,6 +30,18 @@ export const TEMPLATES = [
       { key: 'yellow', label: 'Yellow duration (clock cycles)', min: 1, max: 100, default: 2 },
     ],
   },
+  {
+    id: 'shift_register',
+    name: 'Shift Register',
+    description: 'Serial-in, parallel-out register. Each enabled clock shifts one new bit in.',
+    params: [{ key: 'width', label: 'Register width (bits)', min: 2, max: 16, default: 8 }],
+  },
+  {
+    id: 'debouncer',
+    name: 'Button Debouncer',
+    description: 'Cleans up a noisy input (like a mechanical button) by requiring it to stay stable.',
+    params: [{ key: 'stable', label: 'Stable cycles required', min: 2, max: 100, default: 4 }],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -386,11 +398,200 @@ endmodule
   return { top_module: top, spec, verilog_code, testbench_code }
 }
 
+function genShiftRegister(p) {
+  const W = p.width
+  const top = 'shift_register'
+  const pattern = '10110010'
+  const bits = Array.from({ length: W }, (_, i) => pattern[i % pattern.length])
+
+  const spec = {
+    title: `${W}-bit Shift Register`,
+    summary: `A ${W}-bit serial-in, parallel-out shift register. On each rising clock edge with shift_en high, every bit moves one place toward the most significant end and serial_in enters at bit 0.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'shift_en', width: 1, description: 'Shift enable' },
+      { name: 'serial_in', width: 1, description: 'Serial data input' },
+    ],
+    outputs: [{ name: 'data', width: W, description: 'Parallel contents of the register' }],
+    behavior: [
+      'On reset, data becomes all zeros.',
+      'On each rising clock edge with shift_en = 1, data shifts left by one and serial_in enters at bit 0.',
+      'With shift_en = 0, data holds its value.',
+      `After ${W} shifts, the first bit shifted in has reached the top bit.`,
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Newest bit enters at bit 0',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  shift_en,
+    input  serial_in,
+    output reg [${W - 1}:0] data
+);
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            data <= ${W}'d0;
+        else if (shift_en)
+            data <= {data[${W - 2}:0], serial_in};
+    end
+endmodule
+`
+
+  const shiftSteps = bits
+    .map(
+      (b) => `        serial_in = 1'b${b};
+        @(posedge clk); #1;
+        $display("data=%b", data);`
+    )
+    .join('\n')
+
+  const testbench_code = `module testbench;
+    reg clk, reset, shift_en, serial_in;
+    wire [${W - 1}:0] data;
+
+    ${top} uut (.clk(clk), .reset(reset), .shift_en(shift_en), .serial_in(serial_in), .data(data));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; shift_en = 0; serial_in = 1'b0;
+        #12 reset = 0;
+        @(posedge clk); #1;
+        shift_en = 1;
+
+${shiftSteps}
+
+        shift_en = 0;
+        repeat (3) @(posedge clk);
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDebouncer(p) {
+  const N = p.stable
+  const top = 'button_debouncer'
+
+  const spec = {
+    title: `Button Debouncer (${N}-cycle filter)`,
+    summary: `Filters a noisy input such as a mechanical button. The output only changes after the input has held the same value for ${N} consecutive clock cycles, so short bounces are ignored.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'noisy_in', width: 1, description: 'Raw, possibly bouncing input' },
+    ],
+    outputs: [{ name: 'clean_out', width: 1, description: 'Debounced version of noisy_in' }],
+    behavior: [
+      'On reset, clean_out becomes 0.',
+      'Whenever noisy_in changes, the stability timer restarts.',
+      `Once noisy_in has stayed unchanged for ${N} clock cycles, clean_out takes its value.`,
+      'Bounces shorter than that are ignored.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      `Stable cycles required: ${N}`,
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  noisy_in,
+    output reg clean_out
+);
+    parameter STABLE_CYCLES = ${N};
+
+    reg [7:0] counter;
+    reg last_in;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            counter <= 8'd0;
+            last_in <= 1'b0;
+            clean_out <= 1'b0;
+        end else begin
+            last_in <= noisy_in;
+            if (noisy_in != last_in) begin
+                counter <= 8'd0;
+            end else if (counter == STABLE_CYCLES - 1) begin
+                clean_out <= noisy_in;
+            end else begin
+                counter <= counter + 1'b1;
+            end
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset, noisy_in;
+    wire clean_out;
+
+    ${top} uut (.clk(clk), .reset(reset), .noisy_in(noisy_in), .clean_out(clean_out));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    task tick;
+        begin
+            @(posedge clk);
+            #1;
+            $display("noisy=%b clean=%b", noisy_in, clean_out);
+        end
+    endtask
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; noisy_in = 0;
+        #12 reset = 0;
+
+        repeat (${N + 2}) tick;
+
+        // press: a few bounces, then it settles high
+        noisy_in = 1; tick;
+        noisy_in = 0; tick;
+        noisy_in = 1; tick;
+        noisy_in = 0; tick;
+        noisy_in = 1;
+        repeat (${N + 4}) tick;
+
+        // release: bounce, then it settles low
+        noisy_in = 0; tick;
+        noisy_in = 1; tick;
+        noisy_in = 0;
+        repeat (${N + 4}) tick;
+
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
   pwm: genPwm,
   traffic_light: genTrafficLight,
+  shift_register: genShiftRegister,
+  debouncer: genDebouncer,
 }
 
 export function generateDesign(templateId, rawParams) {

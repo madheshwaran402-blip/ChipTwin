@@ -27,19 +27,30 @@ function PinMapper({ projectId, onSaved }) {
   function loadPins() {
     setLoading(true)
     setError(null)
-    fetch(`http://localhost:5000/api/projects/${projectId}/pins`)
-      .then((res) => res.json())
-      .then((data) => {
+    Promise.all([
+      fetch(`http://localhost:5000/api/projects/${projectId}/pins`).then((res) => res.json()),
+      fetch(`http://localhost:5000/api/projects/${projectId}`).then((res) => res.json()),
+    ])
+      .then(([pinData, project]) => {
         setLoading(false)
-        if (data.error) {
-          setError(data.error)
+        if (pinData.error) {
+          setError(pinData.error)
           return
         }
-        setModuleName(data.module_name)
-        setPorts(data.ports)
+
+        let saved = {}
+        try {
+          saved = project.pin_map_json ? JSON.parse(project.pin_map_json) : {}
+        } catch (e) {
+          saved = {}
+        }
+
+        setModuleName(pinData.module_name)
+        setPorts(pinData.ports)
+
         const initial = {}
-        data.ports.forEach((p) => {
-          initial[p.name] = 'none'
+        pinData.ports.forEach((p) => {
+          initial[p.name] = saved[p.name] || 'none'
         })
         setPinMap(initial)
       })
@@ -168,8 +179,8 @@ function PinMapper({ projectId, onSaved }) {
       )}
 
       <p className="text-xs text-gray-400 mb-3">
-        Output pins can be connected to a peripheral below (saved with the chip's project). Input pins can be given
-        test values above and run with "Run Quick Test" — this doesn't require a saved testbench.
+        Output pins can be connected to a peripheral (saved with the project and restored when you come back). Input
+        pins can be given test values and run with "Run Quick Test". For live controls, use the Interactive view.
       </p>
 
       <button

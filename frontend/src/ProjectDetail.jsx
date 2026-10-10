@@ -5,6 +5,8 @@ import InteractiveLayoutViewer from './InteractiveLayoutViewer'
 import VirtualHardwareLab from './VirtualHardwareLab'
 import PinMapper from './PinMapper'
 import SystemView from './SystemView'
+import InteractiveSystem from './InteractiveSystem'
+import SpecCard from './SpecCard'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -392,7 +394,7 @@ function ProjectDetail() {
       <div className="mt-6">
         {activeTab === 'Overview' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
-            <h3 className="text-lg font-semibold text-gray-800 mb-3">Chip Layout</h3>
+                        {project.spec_json && <SpecCard specJson={project.spec_json} />}
                         <div className="border-2 border-dashed border-gray-300 rounded-lg p-4 min-h-[300px]">
               {project.geometry_filename ? (
                 <InteractiveLayoutViewer
@@ -805,6 +807,14 @@ function ProjectDetail() {
               >
                 System View
               </button>
+                            <button
+                onClick={() => setLabView('interactive')}
+                className={`px-3 py-2 text-sm font-medium border-b-2 ${
+                  labView === 'interactive' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+                }`}
+              >
+                Interactive
+              </button>
               <button
                 onClick={() => setLabView('single')}
                 className={`px-3 py-2 text-sm font-medium border-b-2 ${
@@ -826,18 +836,12 @@ function ProjectDetail() {
               />
             )}
 
-            {labView === 'system' && (
-              <>
-                {!pinMap ? (
-                  <div className="text-gray-400 text-sm">
-                    Go to "Pin Map" first to define and connect your chip's pins.
-                  </div>
-                ) : (
-                  <SystemView waveform={simResult?.waveform} pinMap={pinMap} ports={mappedPorts} />
-                )}
-              </>
+                        {labView === 'system' && (
+              <SystemView projectId={id} waveform={simResult?.waveform} />
             )}
 
+
+            {labView === 'interactive' && <InteractiveSystem projectId={id} />}
             {labView === 'single' && (
               <VirtualHardwareLab waveform={simResult?.waveform} />
             )}

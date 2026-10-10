@@ -67,10 +67,11 @@ function DesignStudio() {
     fetch('http://localhost:5000/api/design/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+            body: JSON.stringify({
         name: projectName,
         verilog_code: verilogCode,
         testbench_code: testbenchCode,
+        spec: generated.spec,
       }),
     })
       .then((res) => res.json())

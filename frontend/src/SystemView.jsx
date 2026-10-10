@@ -3,16 +3,61 @@ import VirtualLED from './VirtualLED'
 import VirtualLEDBank from './VirtualLEDBank'
 import VirtualUART from './VirtualUART'
 
-function SystemView({ waveform, pinMap, ports }) {
+function SystemView({ projectId, waveform: externalWaveform }) {
+  const [ports, setPorts] = useState([])
+  const [pinMap, setPinMap] = useState({})
+  const [projectCode, setProjectCode] = useState({ verilog: '', testbench: '' })
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
+
+  const [localWaveform, setLocalWaveform] = useState(null)
+  const [simBusy, setSimBusy] = useState(false)
+  const [simError, setSimError] = useState(null)
+
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const intervalRef = useRef(null)
 
-  const connectedPorts = ports.filter((p) => pinMap[p.name] && pinMap[p.name] !== 'none')
+  // A waveform from a fresh Simulation-tab run wins; otherwise use one from "Run saved testbench"
+  const waveform = externalWaveform || localWaveform
+
+  useEffect(() => {
+    setLoading(true)
+    setLoadError(null)
+    Promise.all([
+      fetch(`http://localhost:5000/api/projects/${projectId}/pins`).then((res) => res.json()),
+      fetch(`http://localhost:5000/api/projects/${projectId}`).then((res) => res.json()),
+    ])
+      .then(([pinData, project]) => {
+        setLoading(false)
+        if (pinData.error) {
+          setLoadError(pinData.error)
+          return
+        }
+        let saved = {}
+        try {
+          saved = project.pin_map_json ? JSON.parse(project.pin_map_json) : {}
+        } catch (e) {
+          saved = {}
+        }
+        setPorts(pinData.ports)
+        setPinMap(saved)
+        setProjectCode({
+          verilog: project.verilog_code || '',
+          testbench: project.testbench_code || '',
+        })
+      })
+      .catch((err) => {
+        setLoading(false)
+        setLoadError(String(err))
+      })
+  }, [projectId])
 
   useEffect(() => {
     return () => clearInterval(intervalRef.current)
   }, [])
+
+  const connectedPorts = ports.filter((p) => pinMap[p.name] && pinMap[p.name] !== 'none')
 
   function getSignal(name) {
     return waveform?.find((s) => s.name === name)
@@ -42,15 +87,17 @@ function SystemView({ waveform, pinMap, ports }) {
   }
 
   const maxTime = getMaxTime()
+  const playStep = Math.max(1, Math.ceil(maxTime / 100))
 
   function handlePlay() {
     setPlaying(true)
     setCurrentTime(0)
     let t = 0
     intervalRef.current = setInterval(() => {
-      t += 1
+      t += playStep
       if (t > maxTime) {
         clearInterval(intervalRef.current)
+        setCurrentTime(maxTime)
         setPlaying(false)
         return
       }
@@ -67,18 +114,77 @@ function SystemView({ waveform, pinMap, ports }) {
     setCurrentTime(parseInt(e.target.value, 10))
   }
 
+  function runSavedTestbench() {
+    if (!projectCode.verilog || !projectCode.testbench) {
+      setSimError('This project has no saved Verilog and testbench yet. Run a simulation in the Simulation tab first.')
+      return
+    }
+    setSimBusy(true)
+    setSimError(null)
+    fetch(`http://localhost:5000/api/projects/${projectId}/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        verilog_code: projectCode.verilog,
+        testbench_code: projectCode.testbench,
+      }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        setSimBusy(false)
+        if (data.error) {
+          setSimError(data.details || data.error)
+        } else if (!data.waveform) {
+          setSimError('The simulation ran but produced no waveform. Make sure the testbench has $dumpfile and $dumpvars.')
+        } else {
+          setLocalWaveform(data.waveform)
+        }
+      })
+      .catch((err) => {
+        setSimBusy(false)
+        setSimError(String(err))
+      })
+  }
+
+  if (loading) {
+    return <div className="text-gray-400 text-sm">Loading system...</div>
+  }
+
+  if (loadError) {
+    return (
+      <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3">
+        {loadError} (Save Verilog in the Synthesis tab or create the project from Design Studio first.)
+      </div>
+    )
+  }
+
   if (connectedPorts.length === 0) {
     return (
       <div className="text-gray-400 text-sm">
-        No pins connected yet — use the Pin Map above to connect at least one output to a peripheral.
+        No pins connected yet. Open "Pin Map", connect at least one output to a peripheral, and save.
       </div>
     )
   }
 
   if (!waveform || waveform.length === 0) {
     return (
-      <div className="text-gray-400 text-sm">
-        Run a simulation (Simulation tab) first to get waveform data for the System View.
+      <div>
+        <p className="text-gray-500 text-sm mb-3">
+          No simulation data in memory. Run the simulation from the Simulation tab, or replay this project's saved
+          testbench here.
+        </p>
+        <button
+          onClick={runSavedTestbench}
+          disabled={simBusy}
+          className="bg-purple-600 hover:bg-purple-700 text-white py-2 px-4 rounded text-sm disabled:opacity-50"
+        >
+          {simBusy ? 'Simulating...' : 'Run saved testbench'}
+        </button>
+        {simError && (
+          <div className="mt-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3 whitespace-pre-wrap font-mono">
+            {simError}
+          </div>
+        )}
       </div>
     )
   }
