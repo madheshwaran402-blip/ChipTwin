@@ -4,7 +4,8 @@ const PERIPHERAL_OPTIONS = [
   { value: 'none', label: 'Not connected' },
   { value: 'led', label: 'LED (1-bit)' },
   { value: 'led_bank', label: 'LED Bank (multi-bit)' },
-  { value: 'uart', label: 'UART Receiver (8-bit only)' },
+    { value: 'uart', label: 'UART Receiver (8-bit only)' },
+  { value: 'seven_seg', label: '7-Segment Display (7-bit only)' },
 ]
 
 function PinMapper({ projectId, onSaved }) {
@@ -135,8 +136,10 @@ function PinMapper({ projectId, onSaved }) {
                 onChange={(e) => updatePin(port.name, e.target.value)}
                 className="border border-gray-300 rounded px-2 py-1 text-sm"
               >
-                {PERIPHERAL_OPTIONS.filter(
-                  (opt) => opt.value === 'none' || opt.value !== 'uart' || port.width === 8
+                                {PERIPHERAL_OPTIONS.filter(
+                  (opt) =>
+                    (opt.value !== 'uart' || port.width === 8) &&
+                    (opt.value !== 'seven_seg' || port.width === 7)
                 ).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}

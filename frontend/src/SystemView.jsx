@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import VirtualLED from './VirtualLED'
 import VirtualLEDBank from './VirtualLEDBank'
 import VirtualUART from './VirtualUART'
+import VirtualSevenSegment from './VirtualSevenSegment'
 
 function SystemView({ projectId, waveform: externalWaveform }) {
   const [ports, setPorts] = useState([])
@@ -222,7 +223,9 @@ function SystemView({ projectId, waveform: externalWaveform }) {
           return (
             <div key={port.name} className="bg-gray-100 rounded-lg p-4 flex flex-col items-center">
               <span className="text-xs text-gray-500 font-mono mb-2">{port.name}</span>
-              {peripheral === 'uart' ? (
+                            {peripheral === 'seven_seg' ? (
+                <VirtualSevenSegment value={value} label={port.name} />
+              ) : peripheral === 'uart' ? (
                 <VirtualUART
                   receivedBytes={
                     signal

@@ -1,27 +1,31 @@
 # ChipTwin
 
-An interactive digital twin platform for chip design — upload or generate a design, then run real synthesis, simulation, timing analysis, and full RTL-to-GDSII signoff, all from a web dashboard. Every result is produced by genuine open-source EDA tools, not mocked or simulated data.
+![Template self-test](https://github.com/<your-username>/ChipTwin/actions/workflows/selftest.yml/badge.svg)
+
+A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
 ## What it does
 
-- **Layout visualization** — renders real GDSII layouts with an interactive canvas viewer: pan, zoom, per-layer toggling, and click-to-inspect any shape for its exact layer and coordinates (via KLayout)
-- **Synthesis** — converts Verilog RTL to a real gate-level netlist and shows cell statistics (via Yosys)
-- **Simulation** — runs functional simulation on both the original RTL and the post-synthesis gate-level netlist, with a live digital waveform viewer parsed from real VCD output (via Icarus Verilog)
-- **Timing analysis** — computes real WNS/TNS and critical-path timing from actual Liberty and parasitic (SPEF) data (via OpenSTA, containerized)
-- **Full signoff** — real DRC, LVS, power breakdown, and design metrics, either uploaded or generated automatically
-- **One-click automation** — paste Verilog, click "Run Full OpenLane Flow," and the entire RTL-to-GDSII-to-signoff pipeline runs automatically, with results imported straight into the dashboard (via OpenLane, orchestrated through WSL2/Docker)
-- **Virtual hardware lab** — connect any simulated signal to a virtual LED, multi-bit LED bank, oscilloscope, or UART receiver, and watch it respond to real simulation data in real time
-- **Project comparison** — side-by-side comparison of area, power, timing, and cell count across two designs
-- **PDF signoff reports** — a downloadable, presentable report per project
+**Design**
+- **Design Studio**: pick a template (counter, sensor threshold alarm, PWM generator, traffic light controller, shift register, button debouncer, 7-segment display driver), set its parameters, review the generated specification, then review and edit the generated Verilog and testbench before a project is created. Each step waits for your confirmation.
 
-## Validated on
+**Verify and implement**
+- **Synthesis** with Yosys, producing a gate-level netlist and cell statistics
+- **Simulation** with Icarus Verilog on both the RTL and the post-synthesis netlist, with a waveform viewer parsed from real VCD output
+- **Timing analysis** with OpenSTA (WNS, TNS, critical path) from real Liberty and SPEF data
+- **One-click full flow**: paste Verilog, run OpenLane (sky130) through WSL2 and Docker, and the layout, DRC, LVS, power and metrics are imported automatically
+- **Interactive layout viewer**: pan, zoom, per-layer toggles, click-to-inspect any shape
 
-- A real OpenLane reference design (`spm`)
-- A hand-written combinational design (8-bit ALU)
-- A hand-written sequential design (4-bit counter)
-- A hand-written FSM (traffic light controller)
+**Try it against virtual hardware**
+- **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver or a 7-segment display
+- **System View**: play a simulation back across all connected peripherals together
+- **Interactive**: drive input pins with switches and sliders and watch the outputs respond
+- **Quick Test**: set input values and run the design once
 
-Each was independently run through the real OpenLane RTL-to-GDSII flow, not just synthesized in isolation.
+**Output**
+- Side-by-side project comparison (area, power, timing, cell count)
+- PDF signoff report
+- Export package (ZIP): RTL, testbench, netlist, layout, timing, signoff files, PDF report and the design specification
 
 ## Architecture
 
@@ -30,9 +34,11 @@ flowchart TD
     UI["React Dashboard<br/>(Vite + Tailwind)"]
     API["Node.js + Express Backend"]
     DB[("SQLite")]
+    TPL["Design Studio<br/>templates"]
 
     UI <-->|REST API| API
     API <--> DB
+    API --> TPL
 
     API -->|execFile| KLayout["KLayout<br/>(Python)"]
     API -->|execFile| Yosys["Yosys"]
@@ -44,25 +50,33 @@ flowchart TD
     Results -->|auto-imported| API
 ```
 
-## Requirements to run
+## Testing
 
-- Node.js, Python (with a `klayout` venv)
-- OSS CAD Suite (Yosys, Icarus Verilog)
-- Docker Desktop with WSL2 integration enabled
-- WSL2 Ubuntu with OpenLane cloned and set up (`make` completed)
+`backend/selftest.js` generates every Design Studio template (with default and alternate parameters), simulates each one with Icarus Verilog, and checks real behavior: counter sequences, alarm thresholds, state durations, shift contents, debounce timing and 7-segment glyphs. It runs on every push through GitHub Actions.
 
-See the commit history / build notes for the full environment setup — this took real, non-trivial debugging (PATH issues, DLL dependencies, WSL permissions) and is documented as it was solved.
+```
+cd backend
+npm test
+```
+
+## Honest limitations
+
+- **Design Studio uses parameterized templates, not free-form AI.** It cannot interpret an arbitrary description; adding a design type means adding one template function.
+- **The interactive lab is not a free-running live clock.** Each control change re-runs a short, fixed-length simulation and shows where the outputs settle.
+- **Virtual components are behavioral.** There is no analog or electrical simulation of sensors, LEDs or loads.
+- **This does not load a design onto an ESP32 or Raspberry Pi.** Only an FPGA can execute arbitrary RTL as hardware, and FPGA deployment is not implemented.
+- **ChipTwin does not reconstruct a chip's behavior from a GDSII file alone.** A GDS holds layout geometry; function and timing need the netlist and timing data that come with the design.
+- **Setup is Windows-centred**: Node.js, Python with KLayout, the OSS CAD Suite, and WSL2 + Docker Desktop for OpenSTA and OpenLane (see `docs/SETUP.md`).
 
 ## Running it
 
-Double-click `start.bat`, or manually:
+Double-click `start.bat`, or:
+```
 cd backend && node server.js
 cd frontend && npm run dev
+```
+The database migrates itself on startup, so `chiptwin.db` never needs deleting after an update.
 
+## Why it exists
 
-## Why "ChipTwin"
-
-Most VLSI students design and simulate at the RTL level but never see their design go through a real physical implementation and signoff flow — commercial EDA tools are expensive and access-gated. ChipTwin makes the real RTL-to-GDSII-to-signoff loop accessible from a browser, using entirely free, open-source tooling (KLayout, Yosys, Icarus Verilog, OpenSTA, OpenLane, sky130 PDK).
-
-ChipTwin does not claim to reconstruct a chip's exact functionality from GDSII geometry alone — a GDS file contains physical layout, not circuit or timing information. What it does provide is a genuine, verified digital twin: real layout, real netlist, real timing, and real signoff, integrated into one workflow.
-
+Most VLSI students simulate at RTL level but never see a design go through a physical implementation and signoff flow, because commercial EDA tools are expensive and access-gated. ChipTwin makes that loop approachable using free, open-source tools (KLayout, Yosys, Icarus Verilog, OpenSTA, OpenLane, sky130).

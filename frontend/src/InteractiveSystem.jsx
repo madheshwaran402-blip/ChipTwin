@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import VirtualLED from './VirtualLED'
 import VirtualLEDBank from './VirtualLEDBank'
 import WaveformViewer from './WaveformViewer'
+import VirtualSevenSegment from './VirtualSevenSegment'
 
 const isClock = (n) => /clk|clock/i.test(n)
 const isReset = (n) => /^(reset|rst|rst_n|resetn|reset_n|rstn|nrst)$/i.test(n)
@@ -203,8 +204,10 @@ function InteractiveSystem({ projectId }) {
               const raw = result?.outputs?.[p.name] ?? 'x'
               return (
                 <div key={p.name} className="bg-gray-100 rounded-lg p-4 flex flex-col items-center">
-                  {p.width === 1 ? (
+                                    {p.width === 1 ? (
                     <VirtualLED on={raw === '1'} label={`${p.name} = ${raw}`} />
+                  ) : p.width === 7 && /seg/i.test(p.name) ? (
+                    <VirtualSevenSegment value={raw} label={p.name} />
                   ) : (
                     <VirtualLEDBank value={raw} width={p.width} label={p.name} />
                   )}

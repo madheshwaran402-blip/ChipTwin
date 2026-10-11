@@ -42,6 +42,14 @@ export const TEMPLATES = [
     description: 'Cleans up a noisy input (like a mechanical button) by requiring it to stay stable.',
     params: [{ key: 'stable', label: 'Stable cycles required', min: 2, max: 100, default: 4 }],
   },
+    {
+    id: 'seven_seg',
+    name: '7-Segment Display Driver',
+    description: 'Turns a 4-bit digit into the 7 segment signals that light a 7-segment display.',
+    params: [
+      { key: 'hex', label: 'Show hex digits A-F (1 = yes, 0 = leave blank)', min: 0, max: 1, default: 1 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -585,6 +593,114 @@ endmodule
   return { top_module: top, spec, verilog_code, testbench_code }
 }
 
+function genSevenSeg(p) {
+  const hex = p.hex === 1
+  const top = 'seven_seg_driver'
+  const maxDigit = hex ? 15 : 9
+
+  // Segment order is gfedcba, 1 = segment lit
+  const codes = [
+    '0111111', // 0
+    '0000110', // 1
+    '1011011', // 2
+    '1001111', // 3
+    '1100110', // 4
+    '1101101', // 5
+    '1111101', // 6
+    '0000111', // 7
+    '1111111', // 8
+    '1101111', // 9
+    '1110111', // A
+    '1111100', // b
+    '0111001', // C
+    '1011110', // d
+    '1111001', // E
+    '1110001', // F
+  ]
+
+  const spec = {
+    title: `7-Segment Display Driver (${hex ? 'hex 0-F' : 'decimal 0-9'})`,
+    summary: `Converts a 4-bit digit into the 7 segment signals for a common 7-segment display. The segments are registered, so they update on the clock edge after digit changes. ${hex ? 'Digits 0 to 15 show as 0-9 and A-F.' : 'Digits 10 to 15 leave the display blank.'}`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'digit', width: 4, description: 'Digit to display' },
+    ],
+    outputs: [
+      { name: 'seg', width: 7, description: 'Segments in order g f e d c b a (1 = lit)' },
+    ],
+    behavior: [
+      'On reset, all segments turn off.',
+      'On each rising clock edge, seg is set from the current digit value.',
+      `Digits 0 to ${maxDigit} light the matching glyph.`,
+      hex ? 'All 16 values have a glyph.' : 'Digits above 9 show a blank display.',
+    ],
+  }
+
+  const caseLines = codes
+    .slice(0, maxDigit + 1)
+    .map((c, d) => `                4'd${d}: seg <= 7'b${c};`)
+    .join('\n')
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Segment order: g f e d c b a (1 = lit)',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  [3:0] digit,
+    output reg [6:0] seg
+);
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            seg <= 7'b0000000;
+        else begin
+            case (digit)
+${caseLines}
+                default: seg <= 7'b0000000;
+            endcase
+        end
+    end
+endmodule
+`
+
+  const steps = Array.from({ length: 16 }, (_, d) => d)
+    .map(
+      (d) => `        digit = 4'd${d};
+        repeat (2) @(posedge clk);
+        #1 $display("digit=%d seg=%b", digit, seg);`
+    )
+    .join('\n')
+
+  const testbench_code = `module testbench;
+    reg clk, reset;
+    reg [3:0] digit;
+    wire [6:0] seg;
+
+    ${top} uut (.clk(clk), .reset(reset), .digit(digit), .seg(seg));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; digit = 4'd0;
+        #12 reset = 0;
+
+${steps}
+
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -592,6 +708,7 @@ const GENERATORS = {
   traffic_light: genTrafficLight,
   shift_register: genShiftRegister,
   debouncer: genDebouncer,
+    seven_seg: genSevenSeg,
 }
 
 export function generateDesign(templateId, rawParams) {
