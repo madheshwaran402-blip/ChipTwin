@@ -9,6 +9,7 @@ import os from 'os'
 import path from 'path'
 import { TEMPLATES, generateDesign } from './design_templates.js'
 import { parsePorts } from './parse_ports.js'
+import { parseVCD } from './parse_vcd.js'
 
 // Use the Windows OSS CAD Suite when present; otherwise expect iverilog/vvp on PATH (CI).
 function pickTool(envName, exeName, fallback) {
@@ -31,6 +32,7 @@ const VARIANTS = {
   shift_register: [{ width: 2 }, { width: 16 }],
   debouncer: [{ stable: 2 }],
   seven_seg: [{ hex: 0 }],
+    uart_tx: [{ clocks_per_bit: 4 }],
 }
 
 function simulate(design) {
@@ -40,10 +42,15 @@ function simulate(design) {
     fs.writeFileSync(path.join(dir, 'testbench.v'), design.testbench_code)
     execFileSync(IVERILOG, ['-o', 'sim.out', 'design.v', 'testbench.v'], { cwd: dir, stdio: 'pipe' })
     const out = execFileSync(VVP, ['sim.out'], { cwd: dir, stdio: 'pipe' }).toString()
-    return out
+    const lines = out
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l !== '')
+
+    let waveform = null
+    const vcdPath = path.join(dir, 'wave.vcd')
+    if (fs.existsSync(vcdPath)) waveform = parseVCD(vcdPath)
+    return { lines, waveform }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -90,6 +97,37 @@ const glyphBits = (letters) =>
     .join('')
 
 const SHIFT_PATTERN = '10110010'
+
+function sigValueAt(signal, time) {
+  let result = signal.values[0].value
+  for (const v of signal.values) {
+    if (v.time > time) break
+    result = v.value
+  }
+  return result
+}
+
+// Independent serial decoder: find each start bit, sample mid-bit, LSB first
+function decodeSerialBytes(signal, bitTime) {
+  const bytes = []
+  let nextAllowed = 0
+  for (let i = 1; i < signal.values.length; i++) {
+    if (!(signal.values[i - 1].value === '1' && signal.values[i].value === '0')) continue
+    const t0 = signal.values[i].time
+    if (t0 < nextAllowed) continue
+    if (sigValueAt(signal, t0 + bitTime * 0.5) !== '0') continue
+    let byte = 0
+    for (let b = 0; b < 8; b++) {
+      if (sigValueAt(signal, t0 + bitTime * (1.5 + b)) === '1') byte |= 1 << b
+    }
+    if (sigValueAt(signal, t0 + bitTime * 9.5) !== '1') {
+      return { bytes, error: `missing stop bit after byte ${bytes.length + 1}` }
+    }
+    bytes.push(byte)
+    nextAllowed = t0 + bitTime * 10
+  }
+  return { bytes }
+}
 
 const CHECKS = {
   counter(lines, p) {
@@ -201,7 +239,21 @@ const CHECKS = {
     })
     return problems
   },
+    uart_tx(lines, p, waveform) {
+    const tx = waveform && waveform.find((s) => s.name === 'tx')
+    if (!tx) return ['no tx signal found in the waveform']
+    // the testbench clock period is 10 time units
+    const { bytes, error } = decodeSerialBytes(tx, p.clocks_per_bit * 10)
+    const problems = []
+    if (error) problems.push(error)
+    if (JSON.stringify(bytes) !== JSON.stringify([72, 105])) {
+      problems.push(`decoded bytes ${JSON.stringify(bytes)} but expected [72,105] ("Hi")`)
+    }
+    return problems
+  },
 }
+
+
 
 let failures = 0
 let total = 0
@@ -235,8 +287,8 @@ for (const t of TEMPLATES) {
         problems = [`generator rejected the parameters: ${design.error}`]
       } else {
         problems = commonChecks(design)
-        const lines = simulate(design)
-        if (CHECKS[t.id]) problems.push(...CHECKS[t.id](lines, params))
+                const { lines, waveform } = simulate(design)
+        if (CHECKS[t.id]) problems.push(...CHECKS[t.id](lines, params, waveform))
         else problems.push('no behavior check is defined for this template (add one to selftest.js)')
       }
     } catch (e) {

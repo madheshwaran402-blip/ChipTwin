@@ -3,6 +3,7 @@ import VirtualLED from './VirtualLED'
 import VirtualLEDBank from './VirtualLEDBank'
 import VirtualUART from './VirtualUART'
 import VirtualSevenSegment from './VirtualSevenSegment'
+import VirtualSerialUART from './VirtualSerialUART'
 
 function SystemView({ projectId, waveform: externalWaveform }) {
   const [ports, setPorts] = useState([])
@@ -74,15 +75,12 @@ function SystemView({ projectId, waveform: externalWaveform }) {
     return result
   }
 
-  function getMaxTime() {
+    function getMaxTime() {
     let max = 10
-    connectedPorts.forEach((p) => {
-      const signal = getSignal(p.name)
-      if (signal) {
-        signal.values.forEach((v) => {
-          if (v.time > max) max = v.time
-        })
-      }
+    ;(waveform || []).forEach((signal) => {
+      signal.values.forEach((v) => {
+        if (v.time > max) max = v.time
+      })
     })
     return max
   }
@@ -223,7 +221,9 @@ function SystemView({ projectId, waveform: externalWaveform }) {
           return (
             <div key={port.name} className="bg-gray-100 rounded-lg p-4 flex flex-col items-center">
               <span className="text-xs text-gray-500 font-mono mb-2">{port.name}</span>
-                            {peripheral === 'seven_seg' ? (
+                                          {peripheral === 'uart_serial' ? (
+                <VirtualSerialUART signal={signal} currentTime={currentTime} label={port.name} />
+              ) : peripheral === 'seven_seg' ? (
                 <VirtualSevenSegment value={value} label={port.name} />
               ) : peripheral === 'uart' ? (
                 <VirtualUART

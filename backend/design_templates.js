@@ -50,6 +50,14 @@ export const TEMPLATES = [
       { key: 'hex', label: 'Show hex digits A-F (1 = yes, 0 = leave blank)', min: 0, max: 1, default: 1 },
     ],
   },
+    {
+    id: 'uart_tx',
+    name: 'UART Transmitter',
+    description: 'Sends bytes as a real serial signal (start bit, 8 data bits, stop bit).',
+    params: [
+      { key: 'clocks_per_bit', label: 'Clock cycles per serial bit', min: 2, max: 50, default: 8 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -701,6 +709,158 @@ endmodule
   return { top_module: top, spec, verilog_code, testbench_code }
 }
 
+function genUartTx(p) {
+  const CPB = p.clocks_per_bit
+  const top = 'uart_tx'
+  const frameCycles = CPB * 10 + 6
+
+  const spec = {
+    title: `UART Transmitter (${CPB} clocks per bit, 8N1)`,
+    summary: `Sends one byte at a time as a serial frame: a start bit (0), eight data bits least-significant first, and a stop bit (1). The line idles high. Every bit lasts ${CPB} clock cycles. Pulse start for one clock with data valid to send a byte; busy stays high while the frame is going out.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'start', width: 1, description: 'Pulse high for one clock to send data' },
+      { name: 'data', width: 8, description: 'Byte to send (sampled when start is high)' },
+    ],
+    outputs: [
+      { name: 'tx', width: 1, description: 'Serial output line (idles high)' },
+      { name: 'busy', width: 1, description: 'High while a frame is being sent' },
+    ],
+    behavior: [
+      'On reset, tx idles high and busy is low.',
+      'When start is seen high while idle, data is captured and busy goes high.',
+      `tx then goes low for ${CPB} clocks (start bit), sends data bit 0 first through bit 7 (${CPB} clocks each), then high for ${CPB} clocks (stop bit).`,
+      'After the stop bit the transmitter returns to idle and busy goes low.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Frame: start bit (0), 8 data bits LSB first, stop bit (1)',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  start,
+    input  [7:0] data,
+    output reg tx,
+    output reg busy
+);
+    parameter CLKS_PER_BIT = ${CPB};
+
+    parameter S_IDLE  = 2'd0;
+    parameter S_START = 2'd1;
+    parameter S_DATA  = 2'd2;
+    parameter S_STOP  = 2'd3;
+
+    reg [1:0] state;
+    reg [15:0] clk_count;
+    reg [2:0] bit_index;
+    reg [7:0] shift;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            state <= S_IDLE;
+            tx <= 1'b1;
+            busy <= 1'b0;
+            clk_count <= 16'd0;
+            bit_index <= 3'd0;
+            shift <= 8'd0;
+        end else begin
+            case (state)
+                S_IDLE: begin
+                    tx <= 1'b1;
+                    busy <= 1'b0;
+                    clk_count <= 16'd0;
+                    bit_index <= 3'd0;
+                    if (start) begin
+                        shift <= data;
+                        busy <= 1'b1;
+                        state <= S_START;
+                    end
+                end
+                S_START: begin
+                    tx <= 1'b0;
+                    if (clk_count == CLKS_PER_BIT - 1) begin
+                        clk_count <= 16'd0;
+                        state <= S_DATA;
+                    end else begin
+                        clk_count <= clk_count + 1'b1;
+                    end
+                end
+                S_DATA: begin
+                    tx <= shift[bit_index];
+                    if (clk_count == CLKS_PER_BIT - 1) begin
+                        clk_count <= 16'd0;
+                        if (bit_index == 3'd7)
+                            state <= S_STOP;
+                        else
+                            bit_index <= bit_index + 1'b1;
+                    end else begin
+                        clk_count <= clk_count + 1'b1;
+                    end
+                end
+                S_STOP: begin
+                    tx <= 1'b1;
+                    if (clk_count == CLKS_PER_BIT - 1) begin
+                        clk_count <= 16'd0;
+                        state <= S_IDLE;
+                    end else begin
+                        clk_count <= clk_count + 1'b1;
+                    end
+                end
+                default: state <= S_IDLE;
+            endcase
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset, start;
+    reg [7:0] data;
+    wire tx, busy;
+
+    ${top} uut (.clk(clk), .reset(reset), .start(start), .data(data), .tx(tx), .busy(busy));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    task send_byte;
+        input [7:0] value;
+        begin
+            @(posedge clk); #1;
+            data = value;
+            start = 1'b1;
+            @(posedge clk); #1;
+            start = 1'b0;
+            $display("sent byte %d", value);
+            repeat (${frameCycles}) @(posedge clk);
+        end
+    endtask
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; start = 1'b0; data = 8'd0;
+        #12 reset = 0;
+        repeat (4) @(posedge clk);
+
+        send_byte(8'h48);
+        send_byte(8'h69);
+
+        repeat (4) @(posedge clk);
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -709,6 +869,7 @@ const GENERATORS = {
   shift_register: genShiftRegister,
   debouncer: genDebouncer,
     seven_seg: genSevenSeg,
+      uart_tx: genUartTx,
 }
 
 export function generateDesign(templateId, rawParams) {
