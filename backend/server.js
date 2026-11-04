@@ -15,6 +15,7 @@ import { parsePorts } from './parse_ports.js'
 import { TEMPLATES, generateDesign } from './design_templates.js'
 import { runChecks, commonChecks } from './template_checks.js'
 import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
+import { runDoctor } from './doctor.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -93,6 +94,8 @@ if (!fs.existsSync('synth-runs')) fs.mkdirSync('synth-runs')
 if (!fs.existsSync('sim-runs')) fs.mkdirSync('sim-runs')
 if (!fs.existsSync('timing-runs')) fs.mkdirSync('timing-runs')
 if (!fs.existsSync('geometry')) fs.mkdirSync('geometry')
+  if (!fs.existsSync('uploads')) fs.mkdirSync('uploads')
+if (!fs.existsSync('renders')) fs.mkdirSync('renders')
 
 // Wraps execFile errors so "tool not found" (ENOENT) becomes a clear message
 function friendlyToolError(error, stderr, stdout, toolName) {
@@ -137,8 +140,22 @@ app.post('/api/projects', (req, res, next) => {
 
 app.delete('/api/projects/:id', (req, res, next) => {
   try {
+    const files = db
+      .prepare('SELECT stored_name FROM project_files WHERE project_id = ?')
+      .all(req.params.id)
+    const project = db
+      .prepare('SELECT render_filename, geometry_filename FROM projects WHERE id = ?')
+      .get(req.params.id)
+
     db.prepare('DELETE FROM project_files WHERE project_id = ?').run(req.params.id)
     db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id)
+
+    // Remove the project's files from disk too (best effort, never blocks the delete)
+    const remove = (p) => fs.rm(p, { force: true }, () => {})
+    files.forEach((f) => remove(path.join('uploads', f.stored_name)))
+    if (project && project.render_filename) remove(path.join('renders', project.render_filename))
+    if (project && project.geometry_filename) remove(path.join('geometry', project.geometry_filename))
+
     res.status(204).send()
   } catch (e) {
     next(e)
@@ -660,8 +677,8 @@ function importFlowResults(projectId, topModule) {
   const winTargetPath = path.join(__dirname, '..', 'openlane-samples', `auto_${topModule}`)
 
   const importScript = `
-mkdir -p "${winTargetPath.replace(/\\/g, '/').replace('E:', '/mnt/e')}"
-DEST="${winTargetPath.replace(/\\/g, '/').replace('E:', '/mnt/e')}"
+DEST="$(wslpath -a '${winTargetPath}')"
+mkdir -p "$DEST"
 cp ${wslRunPath}/results/final/gds/${topModule}.gds "$DEST/${topModule}.gds" 2>/dev/null
 cp ${wslRunPath}/results/final/verilog/gl/${topModule}.v "$DEST/${topModule}_netlist.v" 2>/dev/null
 cp ${wslRunPath}/results/final/spef/${topModule}.spef "$DEST/${topModule}.spef" 2>/dev/null
@@ -1471,6 +1488,57 @@ app.post('/api/projects/:id/vector-test', (req, res, next) => {
       })
     }
   )
+})
+
+// ---------- SYSTEM CHECK ----------
+
+app.get('/api/system-check', async (req, res, next) => {
+  try {
+    const checks = await runDoctor()
+    res.json({ ok: checks.every((c) => c.ok), checks })
+  } catch (e) {
+    next(e)
+  }
+})
+
+// ---------- RENAME / DUPLICATE ----------
+
+app.patch('/api/projects/:id', (req, res, next) => {
+  try {
+    const name = req.body && typeof req.body.name === 'string' ? req.body.name.trim() : ''
+    if (!name) return res.status(400).json({ error: 'A project name is required' })
+
+    const result = db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, req.params.id)
+    if (result.changes === 0) return res.status(404).json({ error: 'Project not found' })
+
+    res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id))
+  } catch (e) {
+    next(e)
+  }
+})
+
+// Copies the design (code, testbench, spec, pin map, test vectors) but not generated results or files
+app.post('/api/projects/:id/duplicate', (req, res, next) => {
+  try {
+    const src = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id)
+    if (!src) return res.status(404).json({ error: 'Project not found' })
+
+    const prefix = `${src.name}_COPY`
+    const existing = db
+      .prepare('SELECT COUNT(*) AS n FROM projects WHERE substr(name, 1, ?) = ?')
+      .get(prefix.length, prefix).n
+    const name = existing === 0 ? prefix : `${prefix}${existing + 1}`
+
+    const result = db
+      .prepare(
+        'INSERT INTO projects (name, verilog_code, testbench_code, spec_json, pin_map_json, vectors_json) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(name, src.verilog_code, src.testbench_code, src.spec_json, src.pin_map_json, src.vectors_json)
+
+    res.status(201).json(db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid))
+  } catch (e) {
+    next(e)
+  }
 })
 
 // Global error handler

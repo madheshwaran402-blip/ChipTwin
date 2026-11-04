@@ -13,6 +13,7 @@ import { parseVCD } from './parse_vcd.js'
 import { commonChecks, runChecks } from './template_checks.js'
 import { parsePorts } from './parse_ports.js'
 import { parseValue, buildVectorTestbench, evaluateVectors } from './vector_test.js'
+import { runCheck } from './doctor.js'
 
 // Use the Windows OSS CAD Suite when present; otherwise expect iverilog/vvp on PATH (CI).
 function pickTool(envName, exeName, fallback) {
@@ -276,8 +277,29 @@ vectorTest('vector tester: invalid values are rejected', () => {
     ? []
     : [`expected 2 errors and no testbench, got ${built.errors.length}`]
 })
+// 4. Doctor helper: a failure is reported with a hint instead of crashing
+const missingTool = await runCheck(
+  'missing tool',
+  async () => {
+    throw Object.assign(new Error('spawn failed'), { code: 'ENOENT' })
+  },
+  'install it'
+)
+report(
+  'doctor: a missing tool is reported as a failed check with a hint',
+  missingTool.ok === false && missingTool.detail === 'not found' && missingTool.hint === 'install it'
+    ? []
+    : [`unexpected result: ${JSON.stringify(missingTool)}`]
+)
 
-// 4. Input validation
+const workingTool = await runCheck('working tool', async () => 'version 1.0', 'unused')
+report(
+  'doctor: a working tool is reported as ok',
+  workingTool.ok === true && workingTool.detail === 'version 1.0'
+    ? []
+    : [`unexpected result: ${JSON.stringify(workingTool)}`]
+)
+// 5. Input validation
 report(
   'validation: threshold too high is rejected',
   generateDesign('threshold_alarm', { width: 8, threshold: 255 }).error ? [] : ['should have been rejected']

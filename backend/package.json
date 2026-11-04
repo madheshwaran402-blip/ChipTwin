@@ -4,9 +4,10 @@
   "type": "module",
   "description": "",
   "main": "index.js",
-    "scripts": {
+      "scripts": {
     "start": "node server.js",
-    "test": "node selftest.js"
+    "test": "node selftest.js",
+    "doctor": "node doctor.js"
   },
   "keywords": [],
   "author": "",
