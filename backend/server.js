@@ -13,6 +13,8 @@ import archiver from 'archiver'
 import { PassThrough } from 'stream'
 import { parsePorts } from './parse_ports.js'
 import { TEMPLATES, generateDesign } from './design_templates.js'
+import { runChecks, commonChecks } from './template_checks.js'
+import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -67,6 +69,7 @@ const PROJECT_COLUMNS = [
   ['signoff_json', 'TEXT'],
   ['pin_map_json', 'TEXT'],
   ['spec_json', 'TEXT'],
+    ['vectors_json', 'TEXT'],
 ]
 PROJECT_COLUMNS.forEach(([column, type]) => ensureColumn('projects', column, type))
 
@@ -1277,6 +1280,193 @@ endmodule
         res.json({ success: true, outputs: parsedOutputs, waveform })
 
         // These runs are tiny and happen on every click, so clean them up
+        fs.rm(runDir, { recursive: true, force: true }, () => {})
+      })
+    }
+  )
+})
+
+// ---------- VERIFY AGAINST SPECIFICATION ----------
+
+app.post('/api/projects/:id/verify', (req, res, next) => {
+  let project
+  try {
+    project = db
+      .prepare('SELECT verilog_code, testbench_code, spec_json FROM projects WHERE id = ?')
+      .get(req.params.id)
+  } catch (e) {
+    return next(e)
+  }
+  if (!project) return res.status(404).json({ error: 'Project not found' })
+
+  let spec = null
+  try {
+    spec = project.spec_json ? JSON.parse(project.spec_json) : null
+  } catch (e) {
+    spec = null
+  }
+  if (!spec || !spec.template || !spec.params || !spec.top_module) {
+    return res.status(400).json({
+      error:
+        'No automatic checks are available for this project. They exist for projects created in Design Studio from Day 67 on.',
+    })
+  }
+
+  // Verify what is on screen if the browser sent it, otherwise the saved code
+  const verilog_code = (req.body && req.body.verilog_code) || project.verilog_code
+  const testbench_code = (req.body && req.body.testbench_code) || project.testbench_code
+  if (!verilog_code || !testbench_code) {
+    return res.status(400).json({ error: 'Both Verilog and testbench code are needed to verify' })
+  }
+
+  let runDir
+  try {
+    runDir = path.join(
+      'sim-runs',
+      `verify_${req.params.id}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+    )
+    fs.mkdirSync(runDir)
+    fs.writeFileSync(path.join(runDir, 'design.v'), verilog_code)
+    fs.writeFileSync(path.join(runDir, 'testbench.v'), testbench_code)
+  } catch (e) {
+    return next(e)
+  }
+
+  execFile(
+    iverilogExe,
+    ['-o', 'sim.out', 'design.v', 'testbench.v'],
+    { cwd: runDir },
+    (compileError, compileStdout, compileStderr) => {
+      if (compileError) {
+        const details = friendlyToolError(compileError, compileStderr, compileStdout, 'Icarus Verilog')
+        return res.status(400).json({ error: 'Compilation failed, so the checks could not run', details })
+      }
+
+      execFile(vvpExe, ['sim.out'], { cwd: runDir }, (runError, runStdout, runStderr) => {
+        if (runError) {
+          const details = friendlyToolError(runError, runStderr, runStdout, 'Icarus Verilog (vvp)')
+          return res.status(400).json({ error: 'Simulation failed, so the checks could not run', details })
+        }
+
+        const lines = runStdout
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l !== '')
+
+        let waveform = null
+        const vcdPath = path.join(runDir, 'wave.vcd')
+        if (fs.existsSync(vcdPath)) {
+          try {
+            waveform = parseVCD(vcdPath)
+          } catch (e) {
+            waveform = null
+          }
+        }
+
+        let problems
+        try {
+          problems = [
+            ...commonChecks(verilog_code, spec),
+            ...runChecks(spec.template, spec.params, lines, waveform),
+          ]
+        } catch (e) {
+          problems = [`the checks themselves failed to run: ${e.message}`]
+        }
+
+        res.json({
+          success: true,
+          template: spec.template,
+          params: spec.params,
+          passed: problems.length === 0,
+          problems,
+        })
+
+        fs.rm(runDir, { recursive: true, force: true }, () => {})
+      })
+    }
+  )
+})
+
+// ---------- TEST VECTORS ----------
+
+app.post('/api/projects/:id/vector-test', (req, res, next) => {
+  let project
+  try {
+    project = db.prepare('SELECT verilog_code FROM projects WHERE id = ?').get(req.params.id)
+  } catch (e) {
+    return next(e)
+  }
+  if (!project || !project.verilog_code) {
+    return res.status(400).json({ error: 'No saved Verilog code for this project yet' })
+  }
+
+  const moduleMatch = project.verilog_code.match(/module\s+(\w+)/)
+  if (!moduleMatch) {
+    return res.status(400).json({ error: 'Could not find a module name in the saved Verilog' })
+  }
+  const topModule = moduleMatch[1]
+  const ports = parsePorts(project.verilog_code, topModule)
+  if (ports.length === 0) {
+    return res.status(400).json({ error: 'No ports found, check the Verilog port list' })
+  }
+
+  const vectors = req.body && Array.isArray(req.body.vectors) ? req.body.vectors : []
+  if (vectors.length === 0 || vectors.length > 200) {
+    return res.status(400).json({ error: 'Add between 1 and 200 rows' })
+  }
+  const settleRaw = req.body ? req.body.settle_cycles : undefined
+  const settle = Math.min(50, Math.max(1, parseInt(settleRaw, 10) || 3))
+
+  const built = buildVectorTestbench(topModule, ports, vectors, settle)
+  if (built.errors.length > 0) {
+    return res.status(400).json({ error: 'Some values are not valid', problems: built.errors })
+  }
+
+  // Remember the table so it is still there next time
+  try {
+    db.prepare('UPDATE projects SET vectors_json = ? WHERE id = ?').run(
+      JSON.stringify({ vectors, settle_cycles: settle }),
+      req.params.id
+    )
+  } catch (e) {
+    // non-fatal
+  }
+
+  let runDir
+  try {
+    runDir = path.join(
+      'sim-runs',
+      `vec_${req.params.id}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+    )
+    fs.mkdirSync(runDir)
+    fs.writeFileSync(path.join(runDir, 'design.v'), project.verilog_code)
+    fs.writeFileSync(path.join(runDir, 'testbench.v'), built.testbench)
+  } catch (e) {
+    return next(e)
+  }
+
+  execFile(
+    iverilogExe,
+    ['-o', 'sim.out', 'design.v', 'testbench.v'],
+    { cwd: runDir },
+    (compileError, compileStdout, compileStderr) => {
+      if (compileError) {
+        const details = friendlyToolError(compileError, compileStderr, compileStdout, 'Icarus Verilog')
+        return res.status(400).json({ error: 'Compilation failed', details, testbench: built.testbench })
+      }
+
+      execFile(vvpExe, ['sim.out'], { cwd: runDir }, (runError, runStdout, runStderr) => {
+        if (runError) {
+          const details = friendlyToolError(runError, runStderr, runStdout, 'Icarus Verilog (vvp)')
+          return res.status(400).json({ error: 'Simulation failed', details, testbench: built.testbench })
+        }
+
+        const lines = runStdout
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l !== '')
+
+        res.json({ success: true, ...evaluateVectors(built.expected, lines) })
         fs.rm(runDir, { recursive: true, force: true }, () => {})
       })
     }

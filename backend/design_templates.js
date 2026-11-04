@@ -895,5 +895,9 @@ export function generateDesign(templateId, rawParams) {
     }
   }
 
-  return GENERATORS[templateId](params)
+    const design = GENERATORS[templateId](params)
+  design.spec.template = templateId
+  design.spec.params = params
+  design.spec.top_module = design.top_module
+  return design
 }
