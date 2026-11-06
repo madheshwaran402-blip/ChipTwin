@@ -7,6 +7,8 @@ import PinMapper from './PinMapper'
 import SystemView from './SystemView'
 import InteractiveSystem from './InteractiveSystem'
 import SpecCard from './SpecCard'
+import VerifyPanel from './VerifyPanel'
+import VectorTester from './VectorTester'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -94,7 +96,7 @@ function ProjectDetail() {
   const [flowStatus, setFlowStatus] = useState(null)
   const [flowPolling, setFlowPolling] = useState(false)
 
-  const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Timing', 'Signoff', 'Run Flow', 'Virtual Lab']
+ const TABS = ['Overview', 'Files', 'Synthesis', 'Simulation', 'Test Vectors', 'Timing', 'Signoff', 'Run Flow', 'Virtual Lab']
 
     const [pinMap, setPinMap] = useState(null)
   const [mappedPorts, setMappedPorts] = useState([])
@@ -511,6 +513,12 @@ function ProjectDetail() {
 
         {activeTab === 'Simulation' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
+                        <VerifyPanel
+              projectId={id}
+              specJson={project.spec_json}
+              verilogCode={verilogCode}
+              testbenchCode={testbenchCode}
+            />
             <label className="text-sm text-gray-500">Testbench Code</label>
             <textarea
               value={testbenchCode}
@@ -781,6 +789,15 @@ function ProjectDetail() {
                 </pre>
               </div>
             )}
+          </div>
+        )}
+                {activeTab === 'Test Vectors' && (
+          <div className="bg-white rounded-lg border border-gray-200 p-6">
+            <h3 className="text-lg font-semibold text-gray-800 mb-1">Test Vectors</h3>
+            <p className="text-xs text-gray-400 mb-4">
+              Enter input rows and the outputs you expect. ChipTwin runs them all and marks each row PASS or FAIL.
+            </p>
+            <VectorTester projectId={id} />
           </div>
         )}
                 {activeTab === 'Virtual Lab' && (

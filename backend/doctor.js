@@ -52,22 +52,29 @@ async function inWsl(script) {
 const SUITE_HINT =
   'Install the OSS CAD Suite to C:\\oss-cad-suite and add BOTH its bin and lib folders to PATH, then restart VS Code.'
 
-export async function runDoctor() {
+// Shown for checks that cannot run because the Docker engine is down
+const DOCKER_DOWN = {
+  detail: 'not checked: Docker Desktop is not running',
+  hint: 'Start Docker Desktop, wait until it says it is running, then re-run the checks.',
+}
+
+// engine: true marks the Docker engine check; needsDocker: true marks checks that depend on it
+function buildChecks() {
   const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
 
-  const checks = [
-    runCheck(
-      'Node.js',
-      async () => {
+  return [
+    {
+      name: 'Node.js',
+      hint: 'Install the current LTS release from nodejs.org.',
+      fn: async () => {
         if (nodeMajor < 18) throw new Error(`version ${process.version} is too old (need 18 or newer)`)
         return process.version
       },
-      'Install the current LTS release from nodejs.org.'
-    ),
-
-    runCheck(
-      'Python with KLayout',
-      async () => {
+    },
+    {
+      name: 'Python with KLayout',
+      hint: 'Activate the eda-env virtual environment (eda-env\\Scripts\\activate) and run: pip install klayout',
+      fn: async () => {
         const { stdout } = await run(
           pythonExe,
           ['-c', 'import klayout.db, klayout.lay; print("KLayout Python package imports fine")'],
@@ -75,119 +82,133 @@ export async function runDoctor() {
         )
         return firstLine(stdout)
       },
-      'Activate the eda-env virtual environment (eda-env\\Scripts\\activate) and run: pip install klayout'
-    ),
-
-    runCheck(
-      'Backend Python scripts',
-      async () => {
+    },
+    {
+      name: 'Backend Python scripts',
+      hint: 'These scripts must sit in the backend folder.',
+      fn: async () => {
         const needed = ['render_gds.py', 'inspect_gds.py', 'export_gds_json.py']
         const missing = needed.filter((f) => !fs.existsSync(path.join(here, f)))
         if (missing.length > 0) throw new Error(`missing: ${missing.join(', ')}`)
         return needed.join(', ')
       },
-      'These scripts must sit in the backend folder.'
-    ),
-
-    runCheck(
-      'Data folders',
-      async () => {
+    },
+    {
+      name: 'Data folders',
+      hint: 'Restart the backend; it creates them on startup.',
+      fn: async () => {
         const needed = ['uploads', 'renders', 'geometry']
         const missing = needed.filter((f) => !fs.existsSync(path.join(here, f)))
         if (missing.length > 0) throw new Error(`missing: ${missing.join(', ')}`)
         return needed.join(', ')
       },
-      'Restart the backend; it creates them on startup.'
-    ),
-
-    runCheck('Icarus Verilog', () => version(iverilogExe, ['-V']), SUITE_HINT),
-    runCheck('Icarus runtime (vvp)', () => version(vvpExe, ['-V']), SUITE_HINT),
-    runCheck(
-      'Yosys',
-      () => version(yosysExe, ['-V']),
-      SUITE_HINT + ' (A "libffi" DLL error means the lib folder is missing from PATH.)'
-    ),
-
-    runCheck(
-      'Yosys simulation cells',
-      async () => {
+    },
+    { name: 'Icarus Verilog', hint: SUITE_HINT, fn: () => version(iverilogExe, ['-V']) },
+    { name: 'Icarus runtime (vvp)', hint: SUITE_HINT, fn: () => version(vvpExe, ['-V']) },
+    {
+      name: 'Yosys',
+      hint: SUITE_HINT + ' (A "libffi" DLL error means the lib folder is missing from PATH.)',
+      fn: () => version(yosysExe, ['-V']),
+    },
+    {
+      name: 'Yosys simulation cells',
+      hint: 'Needed for gate-level simulation. It comes with the OSS CAD Suite.',
+      fn: async () => {
         const p = path.join(path.dirname(yosysExe), '..', 'share', 'yosys', 'simcells.v')
         if (!fs.existsSync(p)) throw new Error(`not found at ${p}`)
         return 'simcells.v found'
       },
-      'Needed for gate-level simulation. It comes with the OSS CAD Suite.'
-    ),
-
-    runCheck('WSL', () => inWsl('echo WSL works'), 'Install WSL2 with Ubuntu: wsl --install -d Ubuntu'),
-
-    runCheck(
-      'Docker (Windows side)',
-      async () => {
+    },
+    {
+      name: 'WSL',
+      hint: 'Install WSL2 with Ubuntu: wsl --install -d Ubuntu',
+      fn: () => inWsl('echo WSL works'),
+    },
+    {
+      name: 'Docker (Windows side)',
+      engine: true,
+      hint: 'Start Docker Desktop and wait until it says it is running.',
+      fn: async () => {
         const { stdout } = await run('docker', ['version', '--format', '{{.Server.Version}}'], {
           timeout: 20000,
           windowsHide: true,
         })
         return `engine ${firstLine(stdout)}`
       },
-      'Start Docker Desktop and wait until it says it is running.'
-    ),
-
-    runCheck(
-      'OpenSTA image',
-      async () => {
+    },
+    {
+      name: 'OpenSTA image',
+      needsDocker: true,
+      hint: 'Run: docker pull openroad/opensta',
+      fn: async () => {
         await run('docker', ['image', 'inspect', 'openroad/opensta', '--format', '{{.Id}}'], {
           timeout: 20000,
           windowsHide: true,
         })
         return 'openroad/opensta present'
       },
-      'Run: docker pull openroad/opensta'
-    ),
-
-    runCheck(
-      'OpenLane folder in WSL',
-      () =>
+    },
+    {
+      name: 'OpenLane folder in WSL',
+      hint: 'Clone OpenLane into your WSL home folder and run make there (see docs/SETUP.md).',
+      fn: () =>
         inWsl(
           'test -f ~/OpenLane/flow.tcl && echo "~/OpenLane found" || { echo "~/OpenLane/flow.tcl is missing"; exit 1; }'
         ),
-      'Clone OpenLane into your WSL home folder and run make there (see docs/SETUP.md).'
-    ),
-
-    runCheck(
-      'Docker inside WSL',
-      () =>
+    },
+    {
+      name: 'Docker inside WSL',
+      needsDocker: true,
+      hint: 'Docker Desktop, Settings, Resources, WSL integration: enable your Ubuntu distro. Then in Ubuntu run: sudo usermod -aG docker $USER and reopen the terminal.',
+      fn: () =>
         inWsl(
           'docker ps >/dev/null 2>&1 && echo "docker works in WSL" || { echo "docker is not usable in WSL"; exit 1; }'
         ),
-      'Docker Desktop, Settings, Resources, WSL integration: enable your Ubuntu distro. Then in Ubuntu run: sudo usermod -aG docker $USER and reopen the terminal.'
-    ),
-
-    runCheck(
-      'OpenLane Docker image',
-      () =>
+    },
+    {
+      name: 'OpenLane Docker image',
+      needsDocker: true,
+      hint: 'In Ubuntu, from ~/OpenLane, run: make',
+      fn: () =>
         inWsl(
           'docker images --format "{{.Repository}}" | grep -q openlane && echo "openlane image present" || { echo "openlane image missing"; exit 1; }'
         ),
-      'In Ubuntu, from ~/OpenLane, run: make'
-    ),
-
-    runCheck(
-      'sky130 PDK',
-      () =>
+    },
+    {
+      name: 'sky130 PDK',
+      hint: 'In Ubuntu, from ~/OpenLane, run: make (it downloads the PDK).',
+      fn: () =>
         inWsl(
           'test -d ~/.ciel/sky130A && echo "~/.ciel/sky130A found" || { echo "~/.ciel/sky130A is missing"; exit 1; }'
         ),
-      'In Ubuntu, from ~/OpenLane, run: make (it downloads the PDK).'
-    ),
-
-    runCheck(
-      'wslpath (drive-independent imports)',
-      () => inWsl('command -v wslpath'),
-      'wslpath ships with WSL. Update WSL with: wsl --update'
-    ),
+    },
+    {
+      name: 'wslpath (drive-independent imports)',
+      hint: 'wslpath ships with WSL. Update WSL with: wsl --update',
+      fn: () => inWsl('command -v wslpath'),
+    },
   ]
+}
 
-  return Promise.all(checks)
+export async function runDoctor() {
+  const specs = buildChecks()
+
+  // Several checks fail for the same reason when Docker Desktop is off. Check the engine first
+  // and report the dependent checks as "not checked" instead of giving misleading fixes.
+  const engineSpec = specs.find((s) => s.engine)
+  const enginePromise = runCheck(engineSpec.name, engineSpec.fn, engineSpec.hint)
+
+  const results = specs.map((s) => {
+    if (s.engine) return enginePromise
+    if (s.needsDocker) {
+      return enginePromise.then((engine) =>
+        engine.ok ? runCheck(s.name, s.fn, s.hint) : { name: s.name, ok: false, skipped: true, ...DOCKER_DOWN }
+      )
+    }
+    return runCheck(s.name, s.fn, s.hint)
+  })
+
+  return Promise.all(results)
 }
 
 // Command line: npm run doctor
@@ -195,10 +216,16 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const results = await runDoctor()
   results.forEach((r) => {
-    console.log(`${r.ok ? 'OK   ' : 'FAIL '} ${r.name}: ${r.detail}`)
+    const tag = r.ok ? 'OK   ' : r.skipped ? 'SKIP ' : 'FAIL '
+    console.log(`${tag} ${r.name}: ${r.detail}`)
     if (!r.ok && r.hint) console.log(`       fix: ${r.hint}`)
   })
-  const bad = results.filter((r) => !r.ok).length
-  console.log(bad === 0 ? `\nAll ${results.length} checks passed` : `\n${bad} of ${results.length} checks need attention`)
-  process.exit(bad === 0 ? 0 : 1)
+  const failed = results.filter((r) => !r.ok && !r.skipped).length
+  const skipped = results.filter((r) => r.skipped).length
+  if (failed === 0 && skipped === 0) {
+    console.log(`\nAll ${results.length} checks passed`)
+  } else {
+    console.log(`\n${failed} failed, ${skipped} not checked, ${results.length - failed - skipped} passed`)
+  }
+  process.exit(failed === 0 && skipped === 0 ? 0 : 1)
 }

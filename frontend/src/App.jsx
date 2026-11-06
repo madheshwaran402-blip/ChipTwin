@@ -4,6 +4,7 @@ import Dashboard from './Dashboard'
 import ProjectDetail from './ProjectDetail'
 import ComparePage from './ComparePage'
 import DesignStudio from './DesignStudio'
+import SystemCheck from './SystemCheck'
 import ErrorBoundary from './ErrorBoundary'
 
 function App() {
@@ -17,6 +18,7 @@ function App() {
             <Route path="/project/:id" element={<ProjectDetail />} />
             <Route path="/compare" element={<ComparePage />} />
             <Route path="/design" element={<DesignStudio />} />
+            <Route path="/system" element={<SystemCheck />} />
           </Routes>
         </div>
       </BrowserRouter>

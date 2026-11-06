@@ -1,28 +1,69 @@
-# Environment Setup
+# Setting up ChipTwin (Windows)
 
-This documents the real environment ChipTwin was built and tested against, including issues actually hit during setup (kept here rather than a clean fictional "it just works" guide, since these are the exact problems a new user will likely hit too).
+ChipTwin is a web dashboard that drives real open-source chip-design tools. The dashboard itself only needs Node.js and Python. Each heavier stage needs more tools, so set it up in layers and add the next layer whenever you want that feature.
 
-## Core toolchain
-- Node.js (LTS), npm
-- Python 3.x with a dedicated venv (`eda-env`) containing the `klayout` package
-- Git
+| Layer | What it unlocks | Needs |
+|---|---|---|
+| 1. Dashboard | Projects, Design Studio, Test Vectors, layout viewer for GDS files | Git, Node.js, Python |
+| 2. Simulation and synthesis | Simulate, Verify, Virtual Lab, Synthesis, gate-level simulation | OSS CAD Suite (Yosys, Icarus Verilog) |
+| 3. Timing | Timing Analysis (OpenSTA) | Docker Desktop |
+| 4. Full RTL-to-GDSII flow | Run Flow: layout, DRC, LVS, power | WSL2 + Ubuntu, Docker Desktop with WSL integration, OpenLane |
 
-## EDA tools (OSS CAD Suite)
-Installed via the `.tgz` release from https://github.com/YosysHQ/oss-cad-suite-build — includes Yosys, Icarus Verilog, and Yosys's simulation primitive library (`simcells.v`).
+After any layer, run `npm run doctor` in the `backend` folder, or open **System Check** in the app. It lists what works and tells you how to fix what does not. A FAIL for a layer you have not installed yet is expected.
 
-**Known issue:** the toolchain needs BOTH `C:\oss-cad-suite\bin` and `C:\oss-cad-suite\lib` on PATH — bin alone causes a `libffi-8.dll not found` error, since bundled DLLs live in `lib`.
+## Layer 1: the dashboard
 
-## OpenSTA
-Not bundled in the OSS CAD Suite build used here. Run via the official `openroad/opensta` Docker image instead of a native install.
+1. Install Git (git-scm.com), Node.js LTS (nodejs.org) and Python 3 (python.org). In the Python installer, tick **Add python.exe to PATH**.
+2. Clone the repository and enter it:
+   ```
+   git clone <your repository URL>
+   cd ChipTwin
+   ```
+3. Run `setup.bat`. It creates the `eda-env` Python environment, installs KLayout into it, installs the npm packages, creates the data folders and runs the doctor.
+4. Run `start.bat`. The dashboard opens at http://localhost:5173.
 
-## OpenLane (for full RTL-to-GDSII flow)
-Requires WSL2 + Docker Desktop (with WSL integration enabled in Docker Desktop settings) + Ubuntu, with OpenLane cloned and `make` run successfully inside WSL.
+## Layer 2: simulation and synthesis (OSS CAD Suite)
 
-**Known issues hit during setup:**
-- Ubuntu WSL user must be added to the `docker` group (`sudo usermod -aG docker $USER`) or every docker command fails with a permission error
-- `flow.tcl` only works when run inside the Docker container that `make` wraps around it — running it bare on the WSL host fails with a "container manifest not found" error
-- OpenLane's `DESIGN_NAME` (in config.json) must exactly match the Verilog module name, or the linter/STA steps fail
-- Pure combinational designs (no clock) still need a dummy, unused clock input port declared, or OpenLane's STA step fails with `can't read "::env(CLOCK_PORT)"`
+1. Download the Windows x64 `.tgz` from https://github.com/YosysHQ/oss-cad-suite-build/releases (older releases used an `.exe` installer; current ones are a `.tgz` archive).
+2. Extract it so that `C:\oss-cad-suite\bin\yosys.exe` exists:
+   ```
+   cd C:\
+   tar -xzf <downloaded file>.tgz
+   ```
+3. Add **both** `C:\oss-cad-suite\bin` and `C:\oss-cad-suite\lib` to your user PATH, then restart VS Code and any open terminals.
+4. Check with `yosys -V` and `iverilog -V`.
 
-## Running the full automated flow
-The backend calls WSL directly (`execFile('wsl', ['-e', 'bash', '-c', ...])`) to write design files and trigger `make test` inside the OpenLane environment, then automatically copies results back via the WSL `/mnt/e/` path mapping.
+## Layer 3: timing analysis (OpenSTA)
+
+1. Install Docker Desktop with the WSL 2 backend. On a normal PC choose the **AMD64** installer. The ARM64 one fails with "This app can't run on your PC".
+2. Pull the image: `docker pull openroad/opensta`
+
+## Layer 4: the full RTL-to-GDSII flow (OpenLane)
+
+1. Install WSL2 with Ubuntu: `wsl --install -d Ubuntu`, then create your Linux user.
+2. In Docker Desktop: Settings, Resources, WSL Integration, switch on your Ubuntu distribution.
+3. In Ubuntu, let your user run Docker, then close and reopen the Ubuntu terminal:
+   ```
+   sudo usermod -aG docker $USER
+   ```
+4. In Ubuntu, install OpenLane (this downloads several GB):
+   ```
+   sudo apt update && sudo apt install -y git make python3 python3-venv
+   cd ~
+   git clone --depth=1 https://github.com/The-OpenROAD-Project/OpenLane.git
+   cd OpenLane
+   make
+   make test
+   ```
+   `make test` should finish with "Basic test passed".
+
+## Problems we actually hit, and the fixes
+
+- **`libffi-8.dll was not found` when running Yosys**: the OSS CAD Suite `lib` folder is missing from PATH. Add both `bin` and `lib`, then restart VS Code.
+- **`permission denied ... docker.sock` in Ubuntu**: your user is not in the `docker` group. Run `sudo usermod -aG docker $USER`, then reopen the terminal.
+- **`docker could not be found in this WSL 2 distro`**: switch on WSL integration for Ubuntu in Docker Desktop settings.
+- **OpenLane says the container manifest was not found**: `flow.tcl` only works inside OpenLane's container. ChipTwin runs it through `make test TEST_DESIGN=<name>`, which does that for you.
+- **OpenLane linter says the top module was not found**: the design name and the Verilog module name must match exactly.
+- **`can't read "::env(CLOCK_PORT)"`**: OpenLane's timing step needs a clock even for combinational designs. Give the module an unused `clk` input and set the clock port to `clk`.
+- **Forgot your Ubuntu password**: in PowerShell run `wsl -u root`, then `passwd <your username>`.
+- **`npm install archiver` gives an import error**: the newest release changed its exports. The project pins version 7.

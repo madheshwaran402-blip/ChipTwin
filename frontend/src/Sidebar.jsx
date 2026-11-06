@@ -48,8 +48,11 @@ function Sidebar() {
       .catch((err) => console.error('Failed to create project:', err))
   }
 
-  function handleDeleteProject(id, e) {
+    function handleDeleteProject(id, e) {
     e.stopPropagation()
+    const project = projects.find((p) => p.id === id)
+    const label = project ? project.name : 'this project'
+    if (!window.confirm(`Delete "${label}" and all of its files? This cannot be undone.`)) return
     fetch(`${API_URL}/${id}`, { method: 'DELETE' })
       .then(() => {
         fetchProjects()
@@ -81,11 +84,18 @@ function Sidebar() {
         + New Project
       </button>
 
-      <button
+            <button
         onClick={() => navigate('/compare')}
-        className="bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded mb-4 text-sm"
+        className="bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded mb-3 text-sm"
       >
         Compare Projects
+      </button>
+
+      <button
+        onClick={() => navigate('/system')}
+        className="bg-gray-800 hover:bg-gray-700 text-gray-300 py-2 px-4 rounded mb-4 text-sm"
+      >
+        System Check
       </button>
 
       {backendDown ? (
