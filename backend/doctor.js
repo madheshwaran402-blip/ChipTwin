@@ -60,15 +60,28 @@ const DOCKER_DOWN = {
 
 // engine: true marks the Docker engine check; needsDocker: true marks checks that depend on it
 function buildChecks() {
-  const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
 
   return [
-    {
+        {
       name: 'Node.js',
-      hint: 'Install the current LTS release from nodejs.org.',
+      hint: 'Install the current LTS release from nodejs.org (ChipTwin needs 22.13 or newer).',
       fn: async () => {
-        if (nodeMajor < 18) throw new Error(`version ${process.version} is too old (need 18 or newer)`)
+        const [major, minor] = process.versions.node.split('.').map(Number)
+        if (major < 22 || (major === 22 && minor < 13)) {
+          throw new Error(`version ${process.version} is too old (need 22.13 or newer)`)
+        }
         return process.version
+      },
+    },
+    {
+      name: 'SQLite (built into Node)',
+      hint: 'Needs Node.js 22.13 or newer. Install the current LTS release from nodejs.org.',
+      fn: async () => {
+        const { DatabaseSync } = await import('node:sqlite')
+        const db = new DatabaseSync(':memory:')
+        const row = db.prepare('SELECT sqlite_version() AS v').get()
+        db.close()
+        return `SQLite ${row.v}`
       },
     },
     {

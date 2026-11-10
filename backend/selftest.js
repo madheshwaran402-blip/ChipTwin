@@ -299,7 +299,43 @@ report(
     ? []
     : [`unexpected result: ${JSON.stringify(workingTool)}`]
 )
-// 5. Input validation
+// 5. Database layer (Node's built-in SQLite)
+{
+  let problems = []
+  try {
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    db.exec(
+      'CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)'
+    )
+    db.exec('ALTER TABLE projects ADD COLUMN notes TEXT')
+
+    const cols = db.prepare('PRAGMA table_info(projects)').all().map((c) => c.name)
+    if (!cols.includes('notes')) problems.push('a column added with ALTER TABLE is not listed by PRAGMA table_info')
+
+    const info = db.prepare('INSERT INTO projects (name, notes) VALUES (?, ?)').run('ALU', null)
+    if (!(Number(info.lastInsertRowid) >= 1)) problems.push('lastInsertRowid is missing after an insert')
+
+    const id = String(info.lastInsertRowid) // route parameters arrive as strings
+    const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id)
+    if (!row || row.name !== 'ALU') problems.push('looking a row up by a string id failed')
+    if (db.prepare('SELECT * FROM projects WHERE id = ?').get('999') !== undefined) {
+      problems.push('a missing row should come back as undefined')
+    }
+
+    const n = db.prepare('SELECT COUNT(*) AS n FROM projects WHERE substr(name, 1, ?) = ?').get(3, 'ALU').n
+    if (Number(n) !== 1) problems.push(`the substr/count query returned ${n}, expected 1`)
+
+    const changes = db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('ALU2', id).changes
+    if (Number(changes) !== 1) problems.push('UPDATE did not report one changed row')
+
+    db.close()
+  } catch (e) {
+    problems = [`built-in SQLite problem: ${e.message} (needs Node.js 22.13 or newer)`]
+  }
+  report('database: built-in node:sqlite supports the calls the server uses', problems)
+}
+// 6. Input validation
 report(
   'validation: threshold too high is rejected',
   generateDesign('threshold_alarm', { width: 8, threshold: 255 }).error ? [] : ['should have been rejected']

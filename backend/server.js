@@ -1,6 +1,6 @@
 import express from 'express'
 import cors from 'cors'
-import Database from 'better-sqlite3'
+import { DatabaseSync } from 'node:sqlite'
 import multer from 'multer'
 import { execFile } from 'child_process'
 import fs from 'fs'
@@ -39,7 +39,7 @@ const upload = multer({
 app.use('/renders', express.static('renders'))
 app.use('/geometry', express.static('geometry'))
 
-const db = new Database('chiptwin.db')
+const db = new DatabaseSync('chiptwin.db')
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
