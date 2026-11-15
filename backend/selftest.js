@@ -14,6 +14,7 @@ import { commonChecks, runChecks } from './template_checks.js'
 import { parsePorts } from './parse_ports.js'
 import { parseValue, buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runCheck } from './doctor.js'
+import { isAllowedOrigin, isAllowedHost } from './security.js'
 
 // Use the Windows OSS CAD Suite when present; otherwise expect iverilog/vvp on PATH (CI).
 function pickTool(envName, exeName, fallback) {
@@ -335,7 +336,35 @@ report(
   }
   report('database: built-in node:sqlite supports the calls the server uses', problems)
 }
-// 6. Input validation
+// 6. Local-only security rules
+{
+  const problems = []
+  const goodOrigins = ['http://localhost:5173', 'http://127.0.0.1:5174', 'http://localhost']
+  const badOrigins = [
+    'https://evil.example',
+    'http://localhost.evil.example',
+    'http://127.0.0.1.evil.example:5173',
+    'http://192.168.1.20:5173',
+    'null',
+  ]
+  goodOrigins.forEach((o) => {
+    if (!isAllowedOrigin(o)) problems.push(`origin ${o} should be allowed`)
+  })
+  badOrigins.forEach((o) => {
+    if (isAllowedOrigin(o)) problems.push(`origin ${o} should be blocked`)
+  })
+  if (!isAllowedOrigin(undefined)) problems.push('a request with no Origin header should be allowed')
+
+  ;['localhost:5000', '127.0.0.1:5000', '[::1]:5000', 'localhost'].forEach((h) => {
+    if (!isAllowedHost(h)) problems.push(`host ${h} should be allowed`)
+  })
+  ;['evil.example:5000', 'localhost.evil.example:5000', '192.168.1.20:5000', undefined].forEach((h) => {
+    if (isAllowedHost(h)) problems.push(`host ${String(h)} should be blocked`)
+  })
+
+  report('security: only local hosts and localhost pages are allowed', problems)
+}
+// 7. Input validation
 report(
   'validation: threshold too high is rejected',
   generateDesign('threshold_alarm', { width: 8, threshold: 255 }).error ? [] : ['should have been rejected']

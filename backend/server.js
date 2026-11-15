@@ -16,6 +16,7 @@ import { TEMPLATES, generateDesign } from './design_templates.js'
 import { runChecks, commonChecks } from './template_checks.js'
 import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runDoctor } from './doctor.js'
+import { HOST, corsOptions, localOnlyGuard } from './security.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -23,7 +24,8 @@ const __dirname = path.dirname(__filename)
 const app = express()
 const PORT = 5000
 
-app.use(cors())
+app.use(cors(corsOptions))
+app.use(localOnlyGuard)
 app.use(express.json())
 
 const storage = multer.diskStorage({
@@ -1546,7 +1548,6 @@ app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err)
   res.status(500).json({ error: 'An unexpected server error occurred', details: err.message })
 })
-
-app.listen(PORT, () => {
+app.listen(PORT, HOST, () => {
   console.log(`ChipTwin backend running on http://localhost:${PORT}`)
 })
