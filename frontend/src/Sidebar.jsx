@@ -76,6 +76,12 @@ function Sidebar() {
       >
         Design Studio
       </button>
+            <button
+        onClick={() => navigate('/system-builder')}
+        className="bg-teal-600 hover:bg-teal-700 text-white py-2 px-4 rounded mb-3 text-sm"
+      >
+        System Builder
+      </button>
 
       <button
         onClick={() => setShowForm(true)}
