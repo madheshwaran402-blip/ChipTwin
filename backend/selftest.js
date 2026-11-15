@@ -15,6 +15,7 @@ import { parsePorts } from './parse_ports.js'
 import { parseValue, buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runCheck } from './doctor.js'
 import { isAllowedOrigin, isAllowedHost } from './security.js'
+import { composeSystem } from './system_builder.js'
 
 // Use the Windows OSS CAD Suite when present; otherwise expect iverilog/vvp on PATH (CI).
 function pickTool(envName, exeName, fallback) {
@@ -364,7 +365,121 @@ report(
 
   report('security: only local hosts and localhost pages are allowed', problems)
 }
-// 7. Input validation
+// 7. System Builder
+const counterToSegment = {
+  blocks: [
+    { id: 'b1', template: 'counter', params: { width: 4 } },
+    { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+  ],
+  connections: [{ from: 'b1.count', to: 'b2.digit' }],
+}
+
+vectorTest('system builder: a counter drives a 7-segment driver', () => {
+  const sys = composeSystem(counterToSegment)
+  if (sys.error) return [sys.error]
+  const problems = []
+
+  const first = sys.verilog_code.match(/module\s+(\w+)/)
+  if (!first || first[1] !== 'system_top') {
+    problems.push(`the first module in the file is "${first ? first[1] : 'none'}", expected system_top`)
+  }
+
+  const ports = parsePorts(sys.verilog_code, 'system_top')
+  const fromVerilog = ports.map((p) => `${p.direction}:${p.name}:${p.width}`).sort()
+  const fromSpec = [
+    ...sys.spec.inputs.map((p) => `input:${p.name}:${p.width}`),
+    ...sys.spec.outputs.map((p) => `output:${p.name}:${p.width}`),
+  ].sort()
+  const expected = ['input:b1_enable:1', 'input:clk:1', 'input:reset:1', 'output:b2_seg:7']
+  if (JSON.stringify(fromVerilog) !== JSON.stringify(expected)) {
+    problems.push(`system pins are [${fromVerilog.join(', ')}], expected [${expected.join(', ')}]`)
+  }
+  if (JSON.stringify(fromSpec) !== JSON.stringify(expected)) {
+    problems.push(`specification pins are [${fromSpec.join(', ')}], expected [${expected.join(', ')}]`)
+  }
+
+  // The segments lag the count by one clock: after 3 clocks the display shows glyph 2, after 6 glyph 5
+  const built = buildVectorTestbench(
+    'system_top',
+    ports,
+    [
+      { inputs: { b1_enable: '1' }, expected: { b2_seg: '0b1011011' } },
+      { inputs: {}, expected: { b2_seg: '0b1101101' } },
+    ],
+    3
+  )
+  if (built.errors.length > 0) return [...problems, 'vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  if (result.passedCount !== 2) {
+    problems.push(`${result.passedCount}/2 vector rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`)
+  }
+
+  // The generated smoke-test testbench must compile and print something
+  const smoke = simulate(sys.verilog_code, sys.testbench_code)
+  if (smoke.lines.length === 0) problems.push('the generated testbench printed nothing')
+
+  return problems
+})
+
+vectorTest('system builder: the same template twice gets separate modules', () => {
+  const sys = composeSystem({
+    blocks: [
+      { id: 'a1', template: 'counter', params: { width: 4 } },
+      { id: 'a2', template: 'counter', params: { width: 2 } },
+    ],
+    connections: [],
+  })
+  if (sys.error) return [sys.error]
+  const names = [...sys.verilog_code.matchAll(/^module\s+(\w+)/gm)].map((m) => m[1])
+  if (names.length !== 3 || new Set(names).size !== 3) {
+    return [`expected 3 distinct modules, got [${names.join(', ')}]`]
+  }
+  simulate(sys.verilog_code, sys.testbench_code) // must compile and run
+  return []
+})
+
+vectorTest('system builder: invalid systems are rejected with a reason', () => {
+  const base = counterToSegment.blocks
+  const cases = [
+    [
+      'width mismatch',
+      {
+        blocks: [
+          { id: 'b1', template: 'counter', params: { width: 2 } },
+          { id: 'b2', template: 'seven_seg', params: {} },
+        ],
+        connections: [{ from: 'b1.count', to: 'b2.digit' }],
+      },
+      'bit',
+    ],
+    [
+      'input driven twice',
+      {
+        blocks: [...base, { id: 'b3', template: 'counter', params: { width: 4 } }],
+        connections: [
+          { from: 'b1.count', to: 'b2.digit' },
+          { from: 'b3.count', to: 'b2.digit' },
+        ],
+      },
+      'already driven',
+    ],
+    ['unknown port', { blocks: base, connections: [{ from: 'b1.nope', to: 'b2.digit' }] }, 'no port'],
+    ['starts at an input', { blocks: base, connections: [{ from: 'b1.enable', to: 'b2.digit' }] }, 'output'],
+    ['drives the clock', { blocks: base, connections: [{ from: 'b1.count', to: 'b2.clk' }] }, 'automatically'],
+    ['bad block id', { blocks: [{ id: 'B 1', template: 'counter', params: {} }], connections: [] }, 'ids'],
+  ]
+  const problems = []
+  cases.forEach(([label, request, needle]) => {
+    const r = composeSystem(request)
+    if (!r.error) problems.push(`${label}: should have been rejected`)
+    else if (!r.error.toLowerCase().includes(needle)) {
+      problems.push(`${label}: the message "${r.error}" should mention "${needle}"`)
+    }
+  })
+  return problems
+})
+// 8. Input validation
 report(
   'validation: threshold too high is rejected',
   generateDesign('threshold_alarm', { width: 8, threshold: 255 }).error ? [] : ['should have been rejected']

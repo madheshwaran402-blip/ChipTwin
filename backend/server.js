@@ -17,6 +17,7 @@ import { runChecks, commonChecks } from './template_checks.js'
 import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runDoctor } from './doctor.js'
 import { HOST, corsOptions, localOnlyGuard } from './security.js'
+import { composeSystem } from './system_builder.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -1542,7 +1543,13 @@ app.post('/api/projects/:id/duplicate', (req, res, next) => {
     next(e)
   }
 })
+// ---------- SYSTEM BUILDER ----------
 
+app.post('/api/system/compose', (req, res) => {
+  const result = composeSystem(req.body || {})
+  if (result.error) return res.status(400).json({ error: result.error })
+  res.json(result)
+})
 // Global error handler
 app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err)
