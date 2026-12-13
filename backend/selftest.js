@@ -16,6 +16,8 @@ import { parseValue, buildVectorTestbench, evaluateVectors } from './vector_test
 import { runCheck } from './doctor.js'
 import { isAllowedOrigin, isAllowedHost } from './security.js'
 import { composeSystem } from './system_builder.js'
+import { PRESETS } from './system_presets.js'
+import { runSystemChecks } from './system_checks.js'
 
 // Use the Windows OSS CAD Suite when present; otherwise expect iverilog/vvp on PATH (CI).
 function pickTool(envName, exeName, fallback) {
@@ -39,6 +41,7 @@ const VARIANTS = {
   debouncer: [{ stable: 2 }],
   seven_seg: [{ hex: 0 }],
   uart_tx: [{ clocks_per_bit: 4 }],
+    edge_detector: [{ rising: 0 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -74,6 +77,10 @@ const MUTATIONS = {
   uart_tx: {
     describe: 'data bits are inverted',
     apply: (v) => v.replace('tx <= shift[bit_index];', 'tx <= ~shift[bit_index];'),
+  },
+    edge_detector: {
+    describe: 'pulse follows the input level instead of the edge',
+    apply: (v) => v.replace('pulse <= signal_in & ~previous;', 'pulse <= signal_in;'),
   },
 }
 
@@ -478,6 +485,94 @@ vectorTest('system builder: invalid systems are rejected with a reason', () => {
     }
   })
   return problems
+})
+vectorTest('system builder: a button press counts exactly once (debouncer, edge detector, counter, display)', () => {
+  const sys = composeSystem({
+    blocks: [
+      { id: 'b1', template: 'debouncer', params: { stable: 3 } },
+      { id: 'b2', template: 'edge_detector', params: { rising: 1 } },
+      { id: 'b3', template: 'counter', params: { width: 4 } },
+      { id: 'b4', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [
+      { from: 'b1.clean_out', to: 'b2.signal_in' },
+      { from: 'b2.pulse', to: 'b3.enable' },
+      { from: 'b3.count', to: 'b4.digit' },
+    ],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, 'system_top')
+  // Holding the button for 10 clocks must count once; releasing must not count; a second press makes 2.
+  // Glyph for 1 is 0b0000110, glyph for 2 is 0b1011011.
+  const built = buildVectorTestbench(
+    'system_top',
+    ports,
+    [
+      { inputs: { b1_noisy_in: '1' }, expected: { b4_seg: '0b0000110' } },
+      { inputs: { b1_noisy_in: '0' }, expected: { b4_seg: '0b0000110' } },
+      { inputs: { b1_noisy_in: '1' }, expected: { b4_seg: '0b1011011' } },
+    ],
+    10
+  )
+  if (built.errors.length > 0) return ['vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 3
+    ? []
+    : [`${result.passedCount}/3 rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`]
+})
+vectorTest('system presets: every preset builds and passes its own test vectors', () => {
+  const problems = []
+  PRESETS.forEach((preset) => {
+    const sys = composeSystem({ blocks: preset.blocks, connections: preset.connections })
+    if (sys.error) {
+      problems.push(`${preset.id}: ${sys.error}`)
+      return
+    }
+    const ports = parsePorts(sys.verilog_code, sys.top_module)
+    const built = buildVectorTestbench(sys.top_module, ports, preset.vectors, preset.settle_cycles)
+    if (built.errors.length > 0) {
+      problems.push(`${preset.id}: ${built.errors.map((e) => e.message).join('; ')}`)
+      return
+    }
+    const run = simulate(sys.verilog_code, built.testbench)
+    const result = evaluateVectors(built.expected, run.lines)
+    if (result.checkedCount !== preset.vectors.length || result.passedCount !== result.checkedCount) {
+      problems.push(
+        `${preset.id}: ${result.passedCount}/${result.checkedCount} rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`
+      )
+    }
+  })
+  return problems
+})
+
+vectorTest('system checks: every preset passes the structure and sanity checks', () => {
+  const problems = []
+  PRESETS.forEach((preset) => {
+    const sys = composeSystem({ blocks: preset.blocks, connections: preset.connections })
+    if (sys.error) {
+      problems.push(`${preset.id}: ${sys.error}`)
+      return
+    }
+    const run = simulate(sys.verilog_code, sys.testbench_code)
+    const checks = runSystemChecks({ verilogCode: sys.verilog_code, spec: sys.spec, waveform: run.waveform })
+    checks.problems.forEach((p) => problems.push(`${preset.id}: ${p}`))
+  })
+  return problems
+})
+
+vectorTest('system checks: an unknown value after reset is reported', () => {
+  const sys = composeSystem({ ...counterToSegment, expose_all: true })
+  if (sys.error) return [sys.error]
+  // Remove the counter's reset value: its count stays unknown (x) forever
+  const broken = sys.verilog_code.replace("count <= 4'd0;", 'count <= count;')
+  if (broken === sys.verilog_code) return ['the mutation did not change the Verilog']
+  const run = simulate(broken, sys.testbench_code)
+  const checks = runSystemChecks({ verilogCode: broken, spec: sys.spec, waveform: run.waveform })
+  return checks.problems.some((p) => p.includes('b1_count') && p.includes('unknown'))
+    ? []
+    : [`expected an "unknown" problem for b1_count, got [${checks.problems.join('; ')}]`]
 })
 // 8. Input validation
 report(

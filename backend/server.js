@@ -18,6 +18,9 @@ import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runDoctor } from './doctor.js'
 import { HOST, corsOptions, localOnlyGuard } from './security.js'
 import { composeSystem } from './system_builder.js'
+import { PRESETS } from './system_presets.js'
+import { runSimulation } from './sim_runner.js'
+import { runSystemChecks } from './system_checks.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -1140,15 +1143,22 @@ app.post('/api/design/generate', (req, res) => {
 
 app.post('/api/design/create', (req, res, next) => {
   try {
-    const { name, verilog_code, testbench_code, spec } = req.body
+    const { name, verilog_code, testbench_code, spec, vectors, settle_cycles } = req.body
     if (!name || name.trim() === '' || !verilog_code) {
       return res.status(400).json({ error: 'A project name and Verilog code are required' })
     }
+
+    const vectorsJson =
+      Array.isArray(vectors) && vectors.length > 0
+        ? JSON.stringify({ vectors, settle_cycles: parseInt(settle_cycles, 10) || 3 })
+        : null
+
     const result = db
       .prepare(
-        'INSERT INTO projects (name, verilog_code, testbench_code, spec_json) VALUES (?, ?, ?, ?)'
+        'INSERT INTO projects (name, verilog_code, testbench_code, spec_json, vectors_json) VALUES (?, ?, ?, ?, ?)'
       )
-      .run(name.trim(), verilog_code, testbench_code || null, spec ? JSON.stringify(spec) : null)
+      .run(name.trim(), verilog_code, testbench_code || null, spec ? JSON.stringify(spec) : null, vectorsJson)
+
     res.status(201).json(db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid))
   } catch (e) {
     next(e)
@@ -1550,6 +1560,118 @@ app.post('/api/system/compose', (req, res) => {
   if (result.error) return res.status(400).json({ error: result.error })
   res.json(result)
 })
+// ---------- SYSTEM PRESETS AND SYSTEM VERIFY ----------
+
+app.get('/api/system/presets', (req, res) => {
+  res.json(PRESETS)
+})
+
+app.post('/api/projects/:id/system-verify', async (req, res, next) => {
+  try {
+    const project = db
+      .prepare('SELECT verilog_code, testbench_code, spec_json, vectors_json FROM projects WHERE id = ?')
+      .get(req.params.id)
+    if (!project) return res.status(404).json({ error: 'Project not found' })
+
+    let spec = null
+    try {
+      spec = project.spec_json ? JSON.parse(project.spec_json) : null
+    } catch (e) {
+      spec = null
+    }
+    if (!spec || spec.kind !== 'system' || !spec.top_module) {
+      return res.status(400).json({ error: 'This project was not made in the System Builder' })
+    }
+
+    // Check what is on screen if the browser sent it, otherwise the saved code
+    const verilogCode = (req.body && req.body.verilog_code) || project.verilog_code
+    const testbenchCode = (req.body && req.body.testbench_code) || project.testbench_code
+    if (!verilogCode || !testbenchCode) {
+      return res.status(400).json({ error: 'Both Verilog and testbench code are needed to verify' })
+    }
+
+    // 1. Structure and sanity, from the testbench on screen
+    const smoke = await runSimulation({
+      iverilogExe,
+      vvpExe,
+      verilog: verilogCode,
+      testbench: testbenchCode,
+      tag: `sysverify_${req.params.id}`,
+    })
+    if (!smoke.ok) {
+      return res.status(400).json({
+        error:
+          smoke.stage === 'compile'
+            ? 'Compilation failed, so the checks could not run'
+            : 'Simulation failed, so the checks could not run',
+        details: smoke.message,
+      })
+    }
+
+    const checks = runSystemChecks({ verilogCode, spec, waveform: smoke.waveform })
+    const problems = [...checks.problems]
+    const warnings = [...checks.warnings]
+
+    // 2. Real behavior, from the saved test vectors
+    let saved = null
+    try {
+      saved = project.vectors_json ? JSON.parse(project.vectors_json) : null
+    } catch (e) {
+      saved = null
+    }
+    const rows = saved && Array.isArray(saved.vectors) ? saved.vectors : []
+    const hasExpected = rows.some(
+      (r) => r.expected && Object.values(r.expected).some((v) => String(v).trim() !== '')
+    )
+
+    let vectorSummary = null
+    if (!hasExpected) {
+      warnings.push(
+        'No test vectors with expected values are saved. Add some in the Test Vectors tab to check real behavior.'
+      )
+    } else {
+      const ports = parsePorts(verilogCode, spec.top_module)
+      const built = buildVectorTestbench(spec.top_module, ports, rows, saved.settle_cycles || 3)
+      if (built.errors.length > 0) {
+        const text = built.errors
+          .map((e) => `${e.vector !== null && e.vector !== undefined ? `row ${e.vector + 1}` : 'design'} ${e.field || ''}: ${e.message}`)
+          .join('; ')
+        problems.push(`The saved test vectors are not valid: ${text}`)
+      } else {
+        const run = await runSimulation({
+          iverilogExe,
+          vvpExe,
+          verilog: verilogCode,
+          testbench: built.testbench,
+          tag: `sysvec_${req.params.id}`,
+        })
+        if (!run.ok) {
+          problems.push(`The saved test vectors could not run: ${run.message}`)
+        } else {
+          const evaluation = evaluateVectors(built.expected, run.lines)
+          vectorSummary = { checked: evaluation.checkedCount, passed: evaluation.passedCount }
+          evaluation.results.forEach((r) => {
+            if (!r.checked || r.passed) return
+            if (!r.ran) {
+              problems.push(`Test vector row ${r.index + 1} did not run`)
+            } else {
+              r.mismatches.forEach((name) =>
+                problems.push(
+                  `Test vector row ${r.index + 1}: ${name} expected ${r.expected[name]} but was ${r.outputs[name]}`
+                )
+              )
+            }
+          })
+        }
+      }
+    }
+
+    res.json({ success: true, passed: problems.length === 0, problems, warnings, vectors: vectorSummary })
+  } catch (e) {
+    next(e)
+  }
+})
+
 // Global error handler
 app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err)

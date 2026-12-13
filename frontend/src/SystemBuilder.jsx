@@ -1,25 +1,7 @@
 import { useState, useEffect } from 'react'
+import SystemDiagram from './SystemDiagram'
 
 const API = 'http://localhost:5000/api'
-
-const PRESETS = [
-  {
-    label: 'Counter + 7-segment display',
-    blocks: [
-      { id: 'b1', template: 'counter', params: { width: 4 } },
-      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
-    ],
-    connections: [{ from: 'b1.count', to: 'b2.digit' }],
-  },
-  {
-    label: 'Sensor alarm sends a byte over UART',
-    blocks: [
-      { id: 'b1', template: 'threshold_alarm', params: { width: 8, threshold: 40 } },
-      { id: 'b2', template: 'uart_tx', params: { clocks_per_bit: 8 } },
-    ],
-    connections: [{ from: 'b1.alarm', to: 'b2.start' }],
-  },
-]
 
 function composeRequest(request) {
   return fetch(`${API}/system/compose`, {
@@ -29,8 +11,25 @@ function composeRequest(request) {
   }).then((res) => res.json())
 }
 
+// Identifies a system, so we can tell when it is exactly one of the ready-made examples
+function fingerprint(blocks, connections, exposeAll) {
+  return JSON.stringify({
+    blocks: blocks.map((b) => ({
+      id: b.id,
+      template: b.template,
+      params: Object.fromEntries(Object.entries(b.params).map(([k, v]) => [k, String(v)])),
+    })),
+    connections: connections
+      .filter((c) => c.from && c.to)
+      .map((c) => `${c.from}>${c.to}`)
+      .sort(),
+    exposeAll: !!exposeAll,
+  })
+}
+
 function SystemBuilder() {
   const [templates, setTemplates] = useState([])
+  const [presets, setPresets] = useState([])
   const [loadError, setLoadError] = useState(null)
   const [picker, setPicker] = useState('')
 
@@ -56,6 +55,11 @@ function SystemBuilder() {
         if (list.length > 0) setPicker(list[0].id)
       })
       .catch(() => setLoadError("Can't reach the backend. Is node server.js running?"))
+
+    fetch(`${API}/system/presets`)
+      .then((res) => res.json())
+      .then((data) => setPresets(Array.isArray(data) ? data : []))
+      .catch(() => {})
   }, [])
 
   // Learn each block's real ports (their widths depend on the parameters).
@@ -205,6 +209,10 @@ function SystemBuilder() {
     blocks.length > 0 ? `SYSTEM_${blocks.map((b) => b.template).join('_').toUpperCase()}` : ''
   const finalName = name.trim() || defaultName
 
+  // When the system is exactly one of the ready-made examples, its known-good test vectors come along
+  const current = fingerprint(blocks, connections, exposeAll)
+  const matchingPreset = presets.find((p) => fingerprint(p.blocks, p.connections, false) === current) || null
+
   function createProject() {
     if (!preview) return
     setCreating(true)
@@ -217,6 +225,8 @@ function SystemBuilder() {
         verilog_code: preview.verilog_code,
         testbench_code: preview.testbench_code,
         spec: preview.spec,
+        vectors: matchingPreset ? matchingPreset.vectors : undefined,
+        settle_cycles: matchingPreset ? matchingPreset.settle_cycles : undefined,
       }),
     })
       .then((res) => res.json())
@@ -246,9 +256,9 @@ function SystemBuilder() {
       <div className="bg-white border border-gray-200 rounded-lg p-5 mb-5">
         <div className="text-sm font-semibold text-gray-800 mb-2">Start from an example</div>
         <div className="flex flex-wrap gap-2">
-          {PRESETS.map((p) => (
+          {presets.map((p) => (
             <button
-              key={p.label}
+              key={p.id}
               onClick={() => loadPreset(p)}
               className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded px-3 py-2 text-sm"
             >
@@ -423,6 +433,11 @@ function SystemBuilder() {
         <div className="bg-white border border-gray-200 rounded-lg p-5">
           <div className="text-sm font-semibold text-gray-800 mb-3">Your system</div>
 
+          <div className="mb-5">
+            <SystemDiagram blocks={blocks} ports={ports} connections={connections} exposeAll={exposeAll} />
+            <p className="text-xs text-gray-400 mt-1">Clock and reset go to every block and are not drawn.</p>
+          </div>
+
           {previewError && (
             <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3">{previewError}</div>
           )}
@@ -479,6 +494,12 @@ function SystemBuilder() {
               <p className="text-xs text-gray-400 mt-2">
                 The project gets a simple smoke-test testbench. Use the Test Vectors tab to drive specific inputs.
               </p>
+              {matchingPreset && (
+                <p className="text-xs text-green-700 mt-1">
+                  This is a ready-made example, so the project will include test vectors that are known to pass (see
+                  the Test Vectors tab).
+                </p>
+              )}
               {createError && <div className="text-sm text-red-600 mt-2">{createError}</div>}
             </div>
           )}

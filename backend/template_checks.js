@@ -220,6 +220,26 @@ const CHECKS = {
     }
     return problems
   },
+    edge_detector(lines, p) {
+    const rows = matches(lines, /^in=([01]) pulse=([01])$/).map((m) => ({
+      input: parseInt(m[1], 10),
+      pulse: parseInt(m[2], 10),
+    }))
+    if (rows.length !== 15) return [`expected 15 result lines, got ${rows.length}`]
+
+    const problems = []
+    let pulses = 0
+    rows.forEach((r, i) => {
+      const previous = i > 0 ? rows[i - 1].input : 0
+      let expected
+      if (p.rising === 1) expected = r.input === 1 && previous === 0 ? 1 : 0
+      else expected = r.input === 0 && previous === 1 ? 1 : 0
+      if (r.pulse !== expected) problems.push(`line ${i + 1}: pulse should be ${expected} but was ${r.pulse}`)
+      pulses += r.pulse
+    })
+    if (pulses !== 2) problems.push(`expected 2 pulses in total, saw ${pulses}`)
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

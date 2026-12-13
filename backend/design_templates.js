@@ -58,6 +58,14 @@ export const TEMPLATES = [
       { key: 'clocks_per_bit', label: 'Clock cycles per serial bit', min: 2, max: 50, default: 8 },
     ],
   },
+    {
+    id: 'edge_detector',
+    name: 'Edge Detector',
+    description: 'Produces a one-clock pulse each time its input rises (or falls). Turns a held button into a single event.',
+    params: [
+      { key: 'rising', label: 'Detect rising edge (1) or falling edge (0)', min: 0, max: 1, default: 1 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -854,6 +862,95 @@ endmodule
         send_byte(8'h69);
 
         repeat (4) @(posedge clk);
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+function genEdgeDetector(p) {
+  const rising = p.rising === 1
+  const top = 'edge_detector'
+  const word = rising ? 'rising' : 'falling'
+
+  const spec = {
+    title: `${rising ? 'Rising' : 'Falling'}-Edge Detector`,
+    summary: `Watches signal_in and raises pulse for exactly one clock cycle each time the input ${
+      rising ? 'goes from 0 to 1' : 'goes from 1 to 0'
+    }. A held input produces just one pulse, which turns a pressed button into a single event.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'signal_in', width: 1, description: 'Signal to watch' },
+    ],
+    outputs: [
+      { name: 'pulse', width: 1, description: `One-clock pulse after each ${word} edge of signal_in` },
+    ],
+    behavior: [
+      'On reset, pulse is 0 and the remembered previous value is 0.',
+      `On each clock, pulse becomes 1 if signal_in ${
+        rising ? 'is 1 and was 0' : 'is 0 and was 1'
+      } on the previous clock, otherwise 0.`,
+      'A steady input never produces more than one pulse.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'The output is registered, so the pulse appears one clock after the edge',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  signal_in,
+    output reg pulse
+);
+    reg previous;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            previous <= 1'b0;
+            pulse <= 1'b0;
+        end else begin
+            previous <= signal_in;
+            pulse <= ${rising ? 'signal_in & ~previous' : '~signal_in & previous'};
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset, signal_in;
+    wire pulse;
+
+    ${top} uut (.clk(clk), .reset(reset), .signal_in(signal_in), .pulse(pulse));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    task tick;
+        begin
+            @(posedge clk);
+            #1;
+            $display("in=%b pulse=%b", signal_in, pulse);
+        end
+    endtask
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; signal_in = 0;
+        #12 reset = 0;
+
+        repeat (3) tick;
+        signal_in = 1; repeat (4) tick;
+        signal_in = 0; repeat (3) tick;
+        signal_in = 1; repeat (2) tick;
+        signal_in = 0; repeat (3) tick;
+
         $finish;
     end
 endmodule

@@ -9,6 +9,7 @@ import InteractiveSystem from './InteractiveSystem'
 import SpecCard from './SpecCard'
 import VerifyPanel from './VerifyPanel'
 import VectorTester from './VectorTester'
+import { ProjectSystemDiagram } from './SystemDiagram'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },
@@ -397,6 +398,7 @@ function ProjectDetail() {
         {activeTab === 'Overview' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
                         {project.spec_json && <SpecCard specJson={project.spec_json} />}
+                                    {project.spec_json && <ProjectSystemDiagram specJson={project.spec_json} />}
                         <div className="border-2 border-dashed border-gray-300 rounded-lg p-4 min-h-[300px]">
               {project.geometry_filename ? (
                 <InteractiveLayoutViewer
@@ -514,6 +516,12 @@ function ProjectDetail() {
         {activeTab === 'Simulation' && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
                         <VerifyPanel
+              projectId={id}
+              specJson={project.spec_json}
+              verilogCode={verilogCode}
+              testbenchCode={testbenchCode}
+            />
+                        <SystemVerifyPanel
               projectId={id}
               specJson={project.spec_json}
               verilogCode={verilogCode}
