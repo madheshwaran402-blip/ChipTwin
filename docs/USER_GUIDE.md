@@ -38,3 +38,13 @@ Click **Download PDF Report** for a one-document summary, or **Export Package (Z
 ## When something does not work
 
 Open **System Check** (or run `npm run doctor` in the backend folder). It names the missing tool and the fix.
+
+## Part 2: build a system from blocks
+
+1. Click **System Builder** and load **Button counter with display**. The diagram shows a chain: a debouncer cleans up a bouncing button, an edge detector turns "held down" into one pulse, a counter counts the pulses, and a 7-segment driver shows the count.
+2. Try breaking it: change the counter's width to 2. A red message explains that its 2-bit output cannot drive the display's 4-bit input. Set it back to 4.
+3. Click **Create project**. The Overview tab shows the specification and the block diagram.
+4. Open **Simulation** and click **Verify system**. It checks the structure, looks for unknown values after reset, and re-runs the saved test vectors.
+5. Open **Test Vectors**. The rows are already there (this example comes with known-good vectors): holding the button for ten clocks counts once, releasing counts nothing, and a second press makes two. Click **Run vectors**.
+6. Open **Run Flow** with top module `system_top`, clock port `clk` and period `10`, and run the full OpenLane flow. The finished system gets a real layout, timing and signoff numbers like any other design.
+7. Build your own: add blocks, wire them with the dropdowns, and anything you leave unconnected becomes a pin of the whole system.

@@ -52,6 +52,14 @@ function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
+    const [version, setVersion] = useState('')
+
+      useEffect(() => {
+    fetch('http://localhost:5000/api/version')
+      .then((res) => res.json())
+      .then((data) => setVersion(data.version || ''))
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     fetch(API)
@@ -109,7 +117,10 @@ function Dashboard() {
     <div className="flex-1 p-8 overflow-y-auto">
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
-          <h2 className="text-2xl font-semibold text-gray-800">ChipTwin</h2>
+                    <h2 className="text-2xl font-semibold text-gray-800">
+            ChipTwin
+            {version && <span className="text-sm font-normal text-gray-400 ml-2">v{version}</span>}
+          </h2>
           <p className="text-sm text-gray-500 mt-1">
             From a design idea to simulation, synthesis, timing, layout and signoff, using real open-source EDA
             tools.

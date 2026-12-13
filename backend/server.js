@@ -1671,7 +1671,13 @@ app.post('/api/projects/:id/system-verify', async (req, res, next) => {
     next(e)
   }
 })
+// ---------- VERSION ----------
 
+const APP_VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+
+app.get('/api/version', (req, res) => {
+  res.json({ version: APP_VERSION })
+})
 // Global error handler
 app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err)
