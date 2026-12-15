@@ -17,7 +17,7 @@ import { runChecks, commonChecks } from './template_checks.js'
 import { buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runDoctor } from './doctor.js'
 import { HOST, corsOptions, localOnlyGuard } from './security.js'
-import { composeSystem } from './system_builder.js'
+import { composeSystem, resolveBlocks } from './system_builder.js'
 import { PRESETS } from './system_presets.js'
 import { runSimulation } from './sim_runner.js'
 import { runSystemChecks } from './system_checks.js'
@@ -1556,7 +1556,15 @@ app.post('/api/projects/:id/duplicate', (req, res, next) => {
 // ---------- SYSTEM BUILDER ----------
 
 app.post('/api/system/compose', (req, res) => {
-  const result = composeSystem(req.body || {})
+  const body = req.body || {}
+
+  // A block that points at one of your projects gets that project's Verilog (a snapshot taken now)
+  const resolved = resolveBlocks(body.blocks, (id) =>
+    db.prepare('SELECT name, verilog_code FROM projects WHERE id = ?').get(id)
+  )
+  if (resolved.error) return res.status(400).json({ error: resolved.error })
+
+  const result = composeSystem({ ...body, blocks: resolved.blocks })
   if (result.error) return res.status(400).json({ error: result.error })
   res.json(result)
 })

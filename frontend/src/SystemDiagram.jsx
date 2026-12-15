@@ -31,13 +31,20 @@ export function portsFromProbe(blocks, probe) {
   return found
 }
 
-function SystemDiagram({ blocks, ports, connections, exposeAll }) {
+function SystemDiagram({ blocks, ports, connections, exposeAll, pinNames }) {
   if (!blocks || blocks.length === 0) return null
   if (!ports || !blocks.every((b) => ports[b.id])) {
     return <div className="text-xs text-gray-400">Drawing...</div>
   }
 
   const active = connections.filter((c) => c.from && c.to)
+
+  // The name shown at a system pin: the friendly name if one was chosen
+  const pinLabel = (id, port) => {
+    const key = `${id}_${port}`
+    const alias = pinNames && pinNames[key] ? String(pinNames[key]).trim() : ''
+    return alias !== '' ? alias : key
+  }
 
   // A block's column is the longest chain of connections that leads to it
   const level = {}
@@ -124,7 +131,7 @@ function SystemDiagram({ blocks, ports, connections, exposeAll }) {
       <g key={b.id}>
         <rect x={box.x} y={box.y} width={BOX_W} height={box.h} rx="6" fill="#f9fafb" stroke="#9ca3af" />
         <text x={box.x + 10} y={box.y + 16} fontSize="12" fontWeight="600" fill="#111827">
-          {titleOf(b.template)}
+          {b.label || titleOf(b.template)}
         </text>
         <text x={box.x + 10} y={box.y + 29} fontSize="10" fill="#6b7280" fontFamily="monospace">
           {b.id}
@@ -138,7 +145,7 @@ function SystemDiagram({ blocks, ports, connections, exposeAll }) {
               {!driven && <line x1={box.x - 28} y1={y} x2={box.x} y2={y} stroke="#9ca3af" />}
               {!driven && (
                 <text x={box.x - 32} y={y + 4} fontSize="11" fill="#1d4ed8" fontFamily="monospace" textAnchor="end">
-                  {`${b.id}_${p.name}`}
+                  {pinLabel(b.id, p.name)}
                 </text>
               )}
               <circle cx={box.x} cy={y} r="3" fill="#2563eb" />
@@ -158,7 +165,7 @@ function SystemDiagram({ blocks, ports, connections, exposeAll }) {
               {shown && <line x1={edge} y1={y} x2={edge + 28} y2={y} stroke="#9ca3af" />}
               {shown && (
                 <text x={edge + 32} y={y + 4} fontSize="11" fill="#15803d" fontFamily="monospace">
-                  {`${b.id}_${p.name}`}
+                  {pinLabel(b.id, p.name)}
                 </text>
               )}
               <circle cx={edge} cy={y} r="3" fill="#16a34a" />
@@ -225,6 +232,7 @@ export function ProjectSystemDiagram({ specJson }) {
         ports={ports}
         connections={system.connections}
         exposeAll={!!system.expose_all}
+        pinNames={system.pin_names}
       />
       <p className="text-xs text-gray-400 mt-1">Clock and reset go to every block and are not drawn.</p>
     </div>

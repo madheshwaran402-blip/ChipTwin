@@ -15,7 +15,7 @@ import { parsePorts } from './parse_ports.js'
 import { parseValue, buildVectorTestbench, evaluateVectors } from './vector_test.js'
 import { runCheck } from './doctor.js'
 import { isAllowedOrigin, isAllowedHost } from './security.js'
-import { composeSystem } from './system_builder.js'
+import { composeSystem, resolveBlocks } from './system_builder.js'
 import { PRESETS } from './system_presets.js'
 import { runSystemChecks } from './system_checks.js'
 
@@ -525,7 +525,7 @@ vectorTest('system builder: a button press counts exactly once (debouncer, edge 
 vectorTest('system presets: every preset builds and passes its own test vectors', () => {
   const problems = []
   PRESETS.forEach((preset) => {
-    const sys = composeSystem({ blocks: preset.blocks, connections: preset.connections })
+    const sys = composeSystem({ blocks: preset.blocks, connections: preset.connections, pin_names: preset.pin_names })
     if (sys.error) {
       problems.push(`${preset.id}: ${sys.error}`)
       return
@@ -573,6 +573,261 @@ vectorTest('system checks: an unknown value after reset is reported', () => {
   return checks.problems.some((p) => p.includes('b1_count') && p.includes('unknown'))
     ? []
     : [`expected an "unknown" problem for b1_count, got [${checks.problems.join('; ')}]`]
+})
+vectorTest('custom blocks: project ids are resolved into Verilog snapshots', () => {
+  const projects = { 7: { name: 'ALU', verilog_code: ALU_V } }
+  const resolved = resolveBlocks(
+    [
+      { id: 'b1', project_id: 7 },
+      { id: 'b2', template: 'counter', params: { width: 4 } },
+    ],
+    (id) => projects[id]
+  )
+  if (resolved.error) return [resolved.error]
+
+  const sys = composeSystem({ blocks: resolved.blocks, connections: [] })
+  if (sys.error) return [sys.error]
+
+  const problems = []
+  const stored = sys.spec.system.blocks[0]
+  if (stored.template !== 'custom' || stored.label !== 'ALU' || !stored.custom.verilog_code.includes('alu_8bit')) {
+    problems.push('the saved block should keep the project name and a copy of its Verilog')
+  }
+  if (!sys.spec.title.includes('ALU')) problems.push('the system title should name the project')
+  return problems
+})
+
+vectorTest('custom blocks: a project that does not exist is reported', () => {
+  const resolved = resolveBlocks([{ id: 'b1', project_id: 99 }], () => undefined)
+  return resolved.error && resolved.error.includes('99') ? [] : ['expected an error naming project 99']
+})
+vectorTest('pin names: renamed pins flow into the Verilog, the spec and the connections', () => {
+  const sys = composeSystem({
+    ...counterToSegment,
+    expose_all: true,
+    pin_names: { b1_enable: 'enable', b1_count: 'count_value', b2_seg: 'segments' },
+  })
+  if (sys.error) return [sys.error]
+
+  const problems = []
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  const pins = ports.map((p) => `${p.direction}:${p.name}:${p.width}`).sort()
+  const expected = ['input:clk:1', 'input:reset:1', 'input:enable:1', 'output:count_value:4', 'output:segments:7'].sort()
+  if (JSON.stringify(pins) !== JSON.stringify(expected)) {
+    problems.push(`system pins are [${pins.join(', ')}], expected [${expected.join(', ')}]`)
+  }
+  // The display must be fed from the renamed counter output
+  if (!sys.verilog_code.includes('.digit(count_value)')) {
+    problems.push('the display input should be connected to the renamed pin count_value')
+  }
+  const stored = JSON.stringify(sys.spec.system.pin_names)
+  if (stored !== JSON.stringify({ b1_enable: 'enable', b1_count: 'count_value', b2_seg: 'segments' })) {
+    problems.push(`the saved pin names are ${stored}`)
+  }
+
+  // And the renamed pins are the ones that vectors use
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [
+      { inputs: { enable: '1' }, expected: { segments: '0b1011011', count_value: '3' } },
+      { inputs: {}, expected: { segments: '0b1101101', count_value: '6' } },
+    ],
+    3
+  )
+  if (built.errors.length > 0) return [...problems, 'vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  if (result.passedCount !== 2) {
+    problems.push(`${result.passedCount}/2 vector rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`)
+  }
+  return problems
+})
+
+vectorTest('pin names: invalid names are rejected with a reason', () => {
+  const cases = [
+    ['reserved name clk', { b1_enable: 'clk' }, 'reserved'],
+    ['Verilog keyword', { b1_enable: 'input' }, 'reserved'],
+    ['starts with a digit', { b1_enable: '9lives' }, 'valid pin name'],
+    ['used twice', { b1_enable: 'x', b2_seg: 'x' }, 'used twice'],
+    ['clashes with an internal wire', { b2_seg: 'b1_count' }, 'already used'],
+    ['renaming clk', { clk: 'c' }, 'keep their names'],
+  ]
+  const problems = []
+  cases.forEach(([label, pinNames, needle]) => {
+    const r = composeSystem({ ...counterToSegment, pin_names: pinNames })
+    if (!r.error) problems.push(`${label}: should have been rejected`)
+    else if (!r.error.toLowerCase().includes(needle)) {
+      problems.push(`${label}: the message "${r.error}" should mention "${needle}"`)
+    }
+  })
+  return problems
+})
+// Custom blocks (your own Verilog used as a block)
+const REG_AR = `module reg_ar (
+    input  clk,
+    input  rst_n,
+    input  d,
+    output reg q
+);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            q <= 1'b0;
+        else
+            q <= d;
+    end
+endmodule
+`
+
+const SHARED_V = `module adder_shared (
+    input clk,
+    input [7:0] x, y,
+    output reg [8:0] sum
+);
+    always @(posedge clk) sum <= x + y;
+endmodule
+`
+
+vectorTest('custom blocks: a hand-written ALU works as a block next to a template block', () => {
+  const sys = composeSystem({
+    blocks: [
+      { id: 'b1', template: 'shift_register', params: { width: 8 } },
+      { id: 'b2', template: 'custom', custom: { name: 'ALU', verilog_code: ALU_V } },
+    ],
+    connections: [{ from: 'b1.data', to: 'b2.a' }],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  const pins = ports.map((p) => `${p.direction}:${p.name}:${p.width}`).sort()
+  const expected = [
+    'input:b1_serial_in:1',
+    'input:b1_shift_en:1',
+    'input:b2_b:8',
+    'input:b2_op:2',
+    'input:clk:1',
+    'input:reset:1',
+    'output:b2_result:8',
+  ].sort()
+  if (JSON.stringify(pins) !== JSON.stringify(expected)) {
+    return [`system pins are [${pins.join(', ')}], expected [${expected.join(', ')}]`]
+  }
+
+  // The shift register holds 0, so the ALU's "a" input is 0: 0+25, 0-25 (wraps to 231), 0|25
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [
+      { inputs: { b2_b: '25', b2_op: '0' }, expected: { b2_result: '25' } },
+      { inputs: { b2_op: '1' }, expected: { b2_result: '231' } },
+      { inputs: { b2_op: '3' }, expected: { b2_result: '25' } },
+    ],
+    3
+  )
+  if (built.errors.length > 0) return ['vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 3
+    ? []
+    : [`${result.passedCount}/3 rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`]
+})
+
+vectorTest('custom blocks: a whole system can be a block, and copies get unique module names', () => {
+  const inner = composeSystem(counterToSegment)
+  if (inner.error) return [inner.error]
+  const outer = composeSystem({
+    blocks: [
+      { id: 'c1', template: 'custom', custom: { name: 'counter display', verilog_code: inner.verilog_code } },
+      { id: 'c2', template: 'custom', custom: { name: 'counter display', verilog_code: inner.verilog_code } },
+    ],
+    connections: [],
+  })
+  if (outer.error) return [outer.error]
+
+  // the outer top, plus two copies of (system_top + counter + seven_seg) = 7 distinct modules
+  const names = [...outer.verilog_code.matchAll(/^module\s+(\w+)/gm)].map((m) => m[1])
+  if (names.length !== 7 || new Set(names).size !== 7) {
+    return [`expected 7 distinct modules, got [${names.join(', ')}]`]
+  }
+  simulate(outer.verilog_code, outer.testbench_code) // must compile and run
+  return []
+})
+
+vectorTest('custom blocks: an active-low reset is wired to the shared reset', () => {
+  const sys = composeSystem({
+    blocks: [{ id: 'r1', template: 'custom', custom: { name: 'register', verilog_code: REG_AR } }],
+    connections: [],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  const pins = ports.map((p) => `${p.direction}:${p.name}`).sort()
+  const expected = ['input:clk', 'input:r1_d', 'input:reset', 'output:r1_q'].sort()
+  if (JSON.stringify(pins) !== JSON.stringify(expected)) {
+    return [`system pins are [${pins.join(', ')}], expected [${expected.join(', ')}]`]
+  }
+  if (!sys.verilog_code.includes('.rst_n(~reset)')) return ['the active-low reset should be driven by ~reset']
+
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [
+      { inputs: { r1_d: '1' }, expected: { r1_q: '1' } },
+      { inputs: { r1_d: '0' }, expected: { r1_q: '0' } },
+    ],
+    3
+  )
+  if (built.errors.length > 0) return ['vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 2 ? [] : [`${result.passedCount}/2 rows passed`]
+})
+
+vectorTest('custom blocks: shared port declarations such as "input [7:0] x, y" are understood', () => {
+  const sys = composeSystem({
+    blocks: [{ id: 'b1', template: 'custom', custom: { name: 'adder', verilog_code: SHARED_V } }],
+    connections: [],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  const pins = ports.map((p) => `${p.direction}:${p.name}:${p.width}`).sort()
+  const expected = ['input:b1_x:8', 'input:b1_y:8', 'input:clk:1', 'output:b1_sum:9'].sort()
+  if (JSON.stringify(pins) !== JSON.stringify(expected)) {
+    return [`system pins are [${pins.join(', ')}], expected [${expected.join(', ')}]`]
+  }
+
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [{ inputs: { b1_x: '100', b1_y: '200' }, expected: { b1_sum: '300' } }],
+    3
+  )
+  if (built.errors.length > 0) return ['vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 1 ? [] : [`got ${JSON.stringify(result.results.map((r) => r.outputs))}`]
+})
+
+vectorTest('custom blocks: unusable Verilog is rejected with a reason', () => {
+  const cases = [
+    ['no module', 'assign a = b;', 'module'],
+    ['parameter header', 'module p #(parameter N = 8) (input clk, output q);\nendmodule\n', 'ports'],
+    ['parametric width', 'module w (input clk, input [N-1:0] d, output q);\nendmodule\n', 'port'],
+    ['non-ANSI header', 'module n (clk, q);\n  input clk;\n  output q;\nendmodule\n', 'port'],
+  ]
+  const problems = []
+  cases.forEach(([label, verilog, needle]) => {
+    const r = composeSystem({
+      blocks: [{ id: 'x1', template: 'custom', custom: { name: 'bad', verilog_code: verilog } }],
+      connections: [],
+    })
+    if (!r.error) problems.push(`${label}: should have been rejected`)
+    else if (!r.error.toLowerCase().includes(needle)) {
+      problems.push(`${label}: the message "${r.error}" should mention "${needle}"`)
+    }
+  })
+  return problems
 })
 // 8. Input validation
 report(

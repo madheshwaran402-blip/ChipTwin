@@ -12,7 +12,7 @@ function composeRequest(request) {
 }
 
 // Identifies a system, so we can tell when it is exactly one of the ready-made examples
-function fingerprint(blocks, connections, exposeAll) {
+function fingerprint(blocks, connections, exposeAll, pinNames) {
   return JSON.stringify({
     blocks: blocks.map((b) => ({
       id: b.id,
@@ -24,11 +24,16 @@ function fingerprint(blocks, connections, exposeAll) {
       .map((c) => `${c.from}>${c.to}`)
       .sort(),
     exposeAll: !!exposeAll,
+    pins: Object.entries(pinNames || {})
+      .filter(([, v]) => String(v).trim() !== '')
+      .map(([k, v]) => `${k}=${String(v).trim()}`)
+      .sort(),
   })
 }
 
 function SystemBuilder() {
   const [templates, setTemplates] = useState([])
+  const [projects, setProjects] = useState([])
   const [presets, setPresets] = useState([])
   const [loadError, setLoadError] = useState(null)
   const [picker, setPicker] = useState('')
@@ -36,11 +41,13 @@ function SystemBuilder() {
   const [blocks, setBlocks] = useState([])
   const [connections, setConnections] = useState([])
   const [exposeAll, setExposeAll] = useState(false)
+  const [pinNames, setPinNames] = useState({}) // { b1_noisy_in: 'button' }
 
   const [ports, setPorts] = useState({}) // { b1: { inputs: [{name, width}], outputs: [...] } }
   const [portsError, setPortsError] = useState(null)
   const [preview, setPreview] = useState(null)
   const [previewError, setPreviewError] = useState(null)
+  const [pinList, setPinList] = useState([]) // pins of the last system that built successfully
 
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
@@ -52,7 +59,7 @@ function SystemBuilder() {
       .then((data) => {
         const list = Array.isArray(data) ? data : data.templates || []
         setTemplates(list)
-        if (list.length > 0) setPicker(list[0].id)
+        if (list.length > 0) setPicker(`template:${list[0].id}`)
       })
       .catch(() => setLoadError("Can't reach the backend. Is node server.js running?"))
 
@@ -60,10 +67,29 @@ function SystemBuilder() {
       .then((res) => res.json())
       .then((data) => setPresets(Array.isArray(data) ? data : []))
       .catch(() => {})
+
+    // Your own projects can be used as blocks (only those that have Verilog code)
+    fetch(`${API}/projects`)
+      .then((res) => res.json())
+      .then((data) => {
+        const list = (Array.isArray(data) ? data : [])
+          .filter((p) => p.verilog_code)
+          .map((p) => {
+            let isSystem = false
+            try {
+              isSystem = p.spec_json ? JSON.parse(p.spec_json).kind === 'system' : false
+            } catch (e) {
+              isSystem = false
+            }
+            return { id: p.id, name: p.name, isSystem }
+          })
+        setProjects(list)
+      })
+      .catch(() => {})
   }, [])
 
   // Learn each block's real ports (their widths depend on the parameters).
-  // With no connections, every block port shows up as a pin named <block>_<port>.
+  // With no connections and no friendly names, every block port shows up as a pin named <block>_<port>.
   useEffect(() => {
     if (blocks.length === 0) {
       setPorts({})
@@ -110,12 +136,13 @@ function SystemBuilder() {
     if (blocks.length === 0) {
       setPreview(null)
       setPreviewError(null)
+      setPinList([])
       return
     }
     let stale = false
     const timer = setTimeout(() => {
       const active = connections.filter((c) => c.from && c.to)
-      composeRequest({ blocks, connections: active, expose_all: exposeAll })
+      composeRequest({ blocks, connections: active, expose_all: exposeAll, pin_names: pinNames })
         .then((data) => {
           if (stale) return
           if (data.error) {
@@ -124,6 +151,12 @@ function SystemBuilder() {
           } else {
             setPreview(data)
             setPreviewError(null)
+            setPinList([
+              ...data.ports.inputs
+                .filter((p) => p.defaultName !== 'clk' && p.defaultName !== 'reset')
+                .map((p) => ({ key: p.defaultName, width: p.width, direction: 'in' })),
+              ...data.ports.outputs.map((p) => ({ key: p.defaultName, width: p.width, direction: 'out' })),
+            ])
           }
         })
         .catch(() => {
@@ -137,13 +170,26 @@ function SystemBuilder() {
       stale = true
       clearTimeout(timer)
     }
-  }, [blocks, connections, exposeAll])
+  }, [blocks, connections, exposeAll, pinNames])
 
   function addBlock() {
-    const tpl = templates.find((t) => t.id === picker)
-    if (!tpl || blocks.length >= 8) return
+    if (blocks.length >= 8) return
     let n = 1
     while (blocks.some((b) => b.id === `b${n}`)) n++
+
+    if (picker.startsWith('project:')) {
+      const projectId = parseInt(picker.slice('project:'.length), 10)
+      const project = projects.find((p) => p.id === projectId)
+      if (!project) return
+      setBlocks((prev) => [
+        ...prev,
+        { id: `b${n}`, template: 'custom', label: project.name, project_id: projectId, params: {} },
+      ])
+      return
+    }
+
+    const tpl = templates.find((t) => t.id === picker.slice('template:'.length))
+    if (!tpl) return
     const params = {}
     tpl.params.forEach((p) => {
       params[p.key] = p.default
@@ -176,10 +222,15 @@ function SystemBuilder() {
     setConnections((prev) => prev.filter((_, i) => i !== index))
   }
 
+  function setPinName(key, value) {
+    setPinNames((prev) => ({ ...prev, [key]: value }))
+  }
+
   function loadPreset(preset) {
     setBlocks(preset.blocks.map((b) => ({ ...b, params: { ...b.params } })))
     setConnections(preset.connections.map((c) => ({ ...c })))
     setExposeAll(false)
+    setPinNames({ ...(preset.pin_names || {}) })
     setName('')
     setCreateError(null)
   }
@@ -188,6 +239,8 @@ function SystemBuilder() {
     setBlocks([])
     setConnections([])
     setExposeAll(false)
+    setPinNames({})
+    setPinList([])
     setName('')
     setCreateError(null)
   }
@@ -206,12 +259,19 @@ function SystemBuilder() {
   )
 
   const defaultName =
-    blocks.length > 0 ? `SYSTEM_${blocks.map((b) => b.template).join('_').toUpperCase()}` : ''
+    blocks.length > 0
+      ? `SYSTEM_${blocks
+          .map((b) => (b.template === 'custom' ? b.label : b.template))
+          .join('_')
+          .toUpperCase()
+          .replace(/[^A-Z0-9_]+/g, '_')}`
+      : ''
   const finalName = name.trim() || defaultName
 
   // When the system is exactly one of the ready-made examples, its known-good test vectors come along
-  const current = fingerprint(blocks, connections, exposeAll)
-  const matchingPreset = presets.find((p) => fingerprint(p.blocks, p.connections, false) === current) || null
+  const current = fingerprint(blocks, connections, exposeAll, pinNames)
+  const matchingPreset =
+    presets.find((p) => fingerprint(p.blocks, p.connections, false, p.pin_names) === current) || null
 
   function createProject() {
     if (!preview) return
@@ -245,8 +305,9 @@ function SystemBuilder() {
     <div className="flex-1 p-8 overflow-y-auto">
       <h2 className="text-2xl font-semibold text-gray-800">System Builder</h2>
       <p className="text-sm text-gray-500 mt-1 mb-6 max-w-3xl">
-        Combine blocks into one system. Wire a block's output to another block's input; every block shares one clock
-        and reset. Anything you leave unconnected becomes a pin of the whole system.
+        Combine blocks into one system. A block can be a template or one of your own projects. Wire a block's output
+        to another block's input; every block shares one clock and reset. Anything you leave unconnected becomes a
+        pin of the whole system, and you can give those pins friendly names.
       </p>
 
       {loadError && (
@@ -282,13 +343,25 @@ function SystemBuilder() {
           <select
             value={picker}
             onChange={(e) => setPicker(e.target.value)}
-            className="border border-gray-300 rounded px-2 py-2 text-sm"
+            className="border border-gray-300 rounded px-2 py-2 text-sm max-w-xs"
           >
-            {templates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
+            <optgroup label="Templates">
+              {templates.map((t) => (
+                <option key={`t-${t.id}`} value={`template:${t.id}`}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
+            {projects.length > 0 && (
+              <optgroup label="Your projects">
+                {projects.map((p) => (
+                  <option key={`p-${p.id}`} value={`project:${p.id}`}>
+                    {p.name}
+                    {p.isSystem ? ' (system)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <button
             onClick={addBlock}
@@ -301,7 +374,9 @@ function SystemBuilder() {
         </div>
 
         {blocks.length === 0 && (
-          <div className="text-sm text-gray-400">No blocks yet. Add one above or load an example.</div>
+          <div className="text-sm text-gray-400">
+            No blocks yet. Add a template or one of your projects above, or load an example.
+          </div>
         )}
 
         {portsError && (
@@ -310,13 +385,22 @@ function SystemBuilder() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {blocks.map((b) => {
-            const tpl = templates.find((t) => t.id === b.template)
+            const isCustom = b.template === 'custom'
+            const tpl = isCustom ? null : templates.find((t) => t.id === b.template)
+            const title = isCustom ? b.label : tpl ? tpl.name : b.template
             const p = ports[b.id]
             return (
               <div key={b.id} className="border border-gray-200 rounded-lg p-4">
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-semibold text-gray-800">{tpl ? tpl.name : b.template}</div>
+                    <div className="text-sm font-semibold text-gray-800">
+                      {title}
+                      {isCustom && (
+                        <span className="ml-2 text-[10px] font-normal bg-purple-100 text-purple-700 rounded px-1.5 py-0.5">
+                          your project
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-gray-400 font-mono">{b.id}</div>
                   </div>
                   <button
@@ -327,6 +411,12 @@ function SystemBuilder() {
                     ✕
                   </button>
                 </div>
+
+                {isCustom && (
+                  <p className="mt-2 text-xs text-gray-400">
+                    Uses this project's Verilog as it is right now. The system keeps its own copy when you create it.
+                  </p>
+                )}
 
                 <div className="mt-3 space-y-2">
                   {tpl &&
@@ -434,9 +524,45 @@ function SystemBuilder() {
           <div className="text-sm font-semibold text-gray-800 mb-3">Your system</div>
 
           <div className="mb-5">
-            <SystemDiagram blocks={blocks} ports={ports} connections={connections} exposeAll={exposeAll} />
+            <SystemDiagram
+              blocks={blocks}
+              ports={ports}
+              connections={connections}
+              exposeAll={exposeAll}
+              pinNames={pinNames}
+            />
             <p className="text-xs text-gray-400 mt-1">Clock and reset go to every block and are not drawn.</p>
           </div>
+
+          {pinList.length > 0 && (
+            <div className="mb-5">
+              <div className="text-xs font-semibold text-gray-500 mb-1">
+                Pin names (optional): give the system's pins friendly names
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {pinList.map((p) => (
+                  <label key={p.key} className="flex items-center gap-2 text-xs text-gray-500">
+                    <span
+                      className={`font-mono w-44 truncate ${p.direction === 'in' ? 'text-blue-700' : 'text-green-700'}`}
+                      title={`${p.key} (${p.width}-bit)`}
+                    >
+                      {p.key}
+                    </span>
+                    <input
+                      type="text"
+                      value={pinNames[p.key] || ''}
+                      placeholder={p.key}
+                      onChange={(e) => setPinName(p.key, e.target.value)}
+                      className="flex-1 border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                    />
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-gray-400 mt-1">
+                Letters, digits and underscores. clk and reset always keep their names.
+              </p>
+            </div>
+          )}
 
           {previewError && (
             <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3">{previewError}</div>

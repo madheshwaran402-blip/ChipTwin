@@ -967,6 +967,7 @@ const GENERATORS = {
   debouncer: genDebouncer,
     seven_seg: genSevenSeg,
       uart_tx: genUartTx,
+        edge_detector: genEdgeDetector,
 }
 
 export function generateDesign(templateId, rawParams) {
