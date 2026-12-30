@@ -4,6 +4,7 @@ import VirtualLEDBank from './VirtualLEDBank'
 import VirtualUART from './VirtualUART'
 import VirtualSevenSegment from './VirtualSevenSegment'
 import VirtualSerialUART from './VirtualSerialUART'
+import VirtualSPI from './VirtualSPI'
 
 function SystemView({ projectId, waveform: externalWaveform }) {
   const [ports, setPorts] = useState([])
@@ -63,6 +64,10 @@ function SystemView({ projectId, waveform: externalWaveform }) {
 
   function getSignal(name) {
     return waveform?.find((s) => s.name === name)
+  }
+
+  function findSignal(base) {
+    return waveform?.find((s) => s.name === base || s.name.endsWith(`_${base}`))
   }
 
   function valueAtTime(signal, time) {
@@ -221,7 +226,22 @@ function SystemView({ projectId, waveform: externalWaveform }) {
           return (
             <div key={port.name} className="bg-gray-100 rounded-lg p-4 flex flex-col items-center">
               <span className="text-xs text-gray-500 font-mono mb-2">{port.name}</span>
-                                          {peripheral === 'uart_serial' ? (
+              {peripheral === 'spi_bus' ? (
+  (() => {
+    const sclkSig = findSignal('sclk')
+    const csSig = findSignal('cs_n')
+    if (!sclkSig || !csSig) {
+      return (
+        <div className="text-gray-400 text-xs">
+          SPI Bus needs sclk and cs_n signals in the waveform
+          {!sclkSig ? ' (sclk not found)' : ''}
+          {!csSig ? ' (cs_n not found)' : ''}
+        </div>
+      )
+    }
+    return <VirtualSPI sclk={sclkSig} mosi={signal} cs_n={csSig} currentTime={currentTime} label={port.name} />
+  })()
+) : peripheral === 'uart_serial' ? (
                 <VirtualSerialUART signal={signal} currentTime={currentTime} label={port.name} />
               ) : peripheral === 'seven_seg' ? (
                 <VirtualSevenSegment value={value} label={port.name} />

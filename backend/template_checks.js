@@ -77,7 +77,41 @@ export function commonChecks(verilogCode, spec) {
 
   return problems
 }
+// Independent SPI decoder: find each CS_N frame, sample MOSI on every rising
+// edge of SCLK while CS_N is low, MSB first. Returns the decoded bytes and
+// how many rising edges each frame had.
+function decodeSpiBytes(sclk, mosi, cs_n) {
+  const bytes = []
+  const frameCounts = []
 
+  const falls = []
+  const rises = []
+  for (let i = 1; i < cs_n.values.length; i++) {
+    if (cs_n.values[i - 1].value === '1' && cs_n.values[i].value === '0') falls.push(cs_n.values[i].time)
+    if (cs_n.values[i - 1].value === '0' && cs_n.values[i].value === '1') rises.push(cs_n.values[i].time)
+  }
+
+  falls.forEach((fallTime) => {
+    const riseTime = rises.find((t) => t > fallTime)
+    const endTime = riseTime === undefined ? Infinity : riseTime
+    const samples = []
+    for (let i = 1; i < sclk.values.length; i++) {
+      if (!(sclk.values[i - 1].value === '0' && sclk.values[i].value === '1')) continue
+      const t = sclk.values[i].time
+      if (t > fallTime && t < endTime) samples.push(sigValueAt(mosi, t))
+    }
+    frameCounts.push(samples.length)
+    if (samples.length === 8) {
+      let byte = 0
+      for (let b = 0; b < 8; b++) {
+        if (samples[b] === '1') byte |= 1 << (7 - b)
+      }
+      bytes.push(byte)
+    }
+  })
+
+  return { bytes, frameCounts }
+}
 const CHECKS = {
   counter(lines, p) {
     const vals = matches(lines, /^count=\s*(\d+)$/).map((m) => parseInt(m[1], 10))
@@ -331,6 +365,41 @@ const CHECKS = {
     if (!sawFull) problems.push('the FIFO never became full in the testbench')
     if (!blockedWrite) problems.push('the testbench never wrote into a full FIFO')
     if (!blockedRead) problems.push('the testbench never read from an empty FIFO')
+    return problems
+  },
+  spi_master(lines, p, waveform) {
+    const sclk = waveform && waveform.find((s) => s.name === 'sclk')
+    const mosi = waveform && waveform.find((s) => s.name === 'mosi')
+    const cs_n = waveform && waveform.find((s) => s.name === 'cs_n')
+    if (!sclk) return ['no sclk signal found in the waveform']
+    if (!mosi) return ['no mosi signal found in the waveform']
+    if (!cs_n) return ['no cs_n signal found in the waveform']
+
+    const problems = []
+    const { bytes, frameCounts } = decodeSpiBytes(sclk, mosi, cs_n)
+
+    if (JSON.stringify(bytes) !== JSON.stringify([0xa5, 0x3c])) {
+      problems.push(`decoded bytes ${JSON.stringify(bytes)} but expected [165,60] (0xA5, 0x3C)`)
+    }
+    frameCounts.forEach((n, i) => {
+      if (n !== 8) problems.push(`frame ${i + 1} had ${n} rising SCLK edges, expected 8`)
+    })
+    if (frameCounts.length !== 2) {
+      problems.push(`expected 2 SPI frames, found ${frameCounts.length}`)
+    }
+
+    // SCLK must stay low while CS_N is high (idle)
+    for (const v of sclk.values) {
+      if (v.value === '1' && sigValueAt(cs_n, v.time) === '1') {
+        problems.push(`sclk was high at time ${v.time} while cs_n was high`)
+        break
+      }
+    }
+
+    const sent = matches(lines, /^sent byte 0x[0-9a-fA-F]+$/)
+    if (sent.length !== 2) {
+      problems.push(`expected 2 "sent byte" lines, got ${sent.length}`)
+    }
     return problems
   },
 }

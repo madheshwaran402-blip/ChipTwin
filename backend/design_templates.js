@@ -95,6 +95,14 @@ export const TEMPLATES = [
       { key: 'depth', label: 'Depth (number of entries)', min: 2, max: 16, default: 4 },
     ],
   },
+  {
+    id: 'spi_master',
+    name: 'SPI Master',
+    description: 'Sends bytes over SPI (Mode 0, 8 bits, MSB first). Clock idles low, data changes while the clock is low.',
+    params: [
+      { key: 'clocks_per_half', label: 'System clocks per half period of SCLK', min: 1, max: 50, default: 2 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -1400,6 +1408,161 @@ endmodule
 `
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+
+function genSpiMaster(p) {
+  const CPH = p.clocks_per_half
+  const top = 'spi_master'
+
+  const spec = {
+    title: `SPI Master (Mode 0, ${CPH} clocks per half period)`,
+    summary: `Sends one byte at a time over SPI in Mode 0: SCLK idles low, MOSI changes only while SCLK is low, and the receiver samples MOSI on the rising edge of SCLK. Each transfer is 8 bits, most-significant bit first. Pulse start for one clock with data_in valid to send a byte; busy stays high while the transfer is going out, and CS_N is low for the whole transfer.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'start', width: 1, description: 'Pulse high for one clock to send data_in' },
+      { name: 'data_in', width: 8, description: 'Byte to send (sampled when start is high)' },
+    ],
+    outputs: [
+      { name: 'sclk', width: 1, description: 'SPI clock (idles low)' },
+      { name: 'mosi', width: 1, description: 'SPI data out (MSB first)' },
+      { name: 'cs_n', width: 1, description: 'Chip select, active low' },
+      { name: 'busy', width: 1, description: 'High while a transfer is in progress' },
+    ],
+    behavior: [
+      'On reset, sclk = 0, cs_n = 1, busy = 0.',
+      'When start is seen high while idle, data_in is captured, cs_n goes low, busy goes high, and the top bit (bit 7) is put on mosi.',
+      `SCLK then toggles every ${CPH} system clocks. MOSI changes only on a falling edge of SCLK.`,
+      'After the eighth falling edge of SCLK, one more half period passes with SCLK low, then cs_n goes high and busy goes low.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Mode 0: clock idles low, data changes while clock is low, sampled on rising edge',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  start,
+    input  [7:0] data_in,
+    output reg sclk,
+    output reg mosi,
+    output reg cs_n,
+    output reg busy
+);
+    parameter CLKS_PER_HALF = ${CPH};
+
+    parameter S_IDLE = 1'b0;
+    parameter S_ACTIVE = 1'b1;
+
+    reg state;
+    reg [15:0] clk_count;
+    reg [2:0] bit_index;
+    reg [7:0] shift;
+    reg ending;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            state <= S_IDLE;
+            sclk <= 1'b0;
+            mosi <= 1'b0;
+            cs_n <= 1'b1;
+            busy <= 1'b0;
+            clk_count <= 16'd0;
+            bit_index <= 3'd0;
+            shift <= 8'd0;
+            ending <= 1'b0;
+        end else begin
+            case (state)
+                S_IDLE: begin
+                    sclk <= 1'b0;
+                    cs_n <= 1'b1;
+                    busy <= 1'b0;
+                    clk_count <= 16'd0;
+                    bit_index <= 3'd0;
+                    ending <= 1'b0;
+                    if (start) begin
+                        shift <= data_in;
+                        mosi <= data_in[7];
+                        cs_n <= 1'b0;
+                        busy <= 1'b1;
+                        state <= S_ACTIVE;
+                    end
+                end
+                S_ACTIVE: begin
+                    if (clk_count == CLKS_PER_HALF - 1) begin
+                        clk_count <= 16'd0;
+                        if (ending) begin
+                            cs_n <= 1'b1;
+                            busy <= 1'b0;
+                            sclk <= 1'b0;
+                            ending <= 1'b0;
+                            state <= S_IDLE;
+                        end else if (sclk == 1'b0) begin
+                            sclk <= 1'b1;
+                        end else begin
+                            sclk <= 1'b0;
+                            if (bit_index == 3'd7) begin
+                                ending <= 1'b1;
+                            end else begin
+                                bit_index <= bit_index + 1'b1;
+                                mosi <= shift[6 - bit_index];
+                            end
+                        end
+                    end else begin
+                        clk_count <= clk_count + 1'b1;
+                    end
+                end
+                default: state <= S_IDLE;
+            endcase
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset, start;
+    reg [7:0] data_in;
+    wire sclk, mosi, cs_n, busy;
+
+    ${top} uut (.clk(clk), .reset(reset), .start(start), .data_in(data_in), .sclk(sclk), .mosi(mosi), .cs_n(cs_n), .busy(busy));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    task send_byte;
+        input [7:0] value;
+        begin
+            @(posedge clk); #1;
+            data_in = value;
+            start = 1'b1;
+            @(posedge clk); #1;
+            start = 1'b0;
+            $display("sent byte 0x%h", value);
+            repeat (60) @(posedge clk);
+        end
+    endtask
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; start = 1'b0; data_in = 8'd0;
+        #12 reset = 0;
+        repeat (4) @(posedge clk);
+
+        send_byte(8'hA5);
+        send_byte(8'h3C);
+
+        repeat (4) @(posedge clk);
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -1414,6 +1577,8 @@ const GENERATORS = {
   updown_counter: genUpDownCounter,
   comparator: genComparator,
     fifo: genFifo,
+      fifo: genFifo,
+  spi_master: genSpiMaster,
         
 }
 

@@ -7,6 +7,7 @@ const PERIPHERAL_OPTIONS = [
     { value: 'uart', label: 'UART Receiver (8-bit only)' },
     { value: 'seven_seg', label: '7-Segment Display (7-bit only)' },
   { value: 'uart_serial', label: 'UART Serial Line (1-bit, decoded)' },
+  { value: 'spi_bus', label: 'SPI Bus (decoded)' },
 ]
 
 function PinMapper({ projectId, onSaved }) {
@@ -141,7 +142,8 @@ function PinMapper({ projectId, onSaved }) {
                   (opt) =>
                                         (opt.value !== 'uart' || port.width === 8) &&
                     (opt.value !== 'seven_seg' || port.width === 7) &&
-                    (opt.value !== 'uart_serial' || port.width === 1)
+                    (opt.value !== 'uart_serial' || port.width === 1) &&
+                    (opt.value !== 'spi_bus' || port.width === 1) 
                 ).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}

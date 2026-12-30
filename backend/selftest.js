@@ -49,6 +49,7 @@ const VARIANTS = {
     { width: 2, depth: 3 },
     { width: 4, depth: 5 },
   ],
+   spi_master: [{ clocks_per_half: 1 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -104,6 +105,13 @@ const MUTATIONS = {
     fifo: {
     describe: 'the full flag rises one entry early',
     apply: (v) => v.replace('assign full = (level == DEPTH);', 'assign full = (level == DEPTH - 1);'),
+  },
+  spi_master: {
+    describe: 'data bits are inverted',
+    apply: (v) =>
+      v
+        .replace('mosi <= data_in[7];', 'mosi <= ~data_in[7];')
+        .replace('mosi <= shift[6 - bit_index];', 'mosi <= ~shift[6 - bit_index];'),
   },
 }
 
