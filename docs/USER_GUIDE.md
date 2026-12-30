@@ -48,3 +48,23 @@ Open **System Check** (or run `npm run doctor` in the backend folder). It names 
 5. Open **Test Vectors**. The rows are already there (this example comes with known-good vectors): holding the button for ten clocks counts once, releasing counts nothing, and a second press makes two. Click **Run vectors**.
 6. Open **Run Flow** with top module `system_top`, clock port `clk` and period `10`, and run the full OpenLane flow. The finished system gets a real layout, timing and signoff numbers like any other design.
 7. Build your own: add blocks, wire them with the dropdowns, and anything you leave unconnected becomes a pin of the whole system.
+
+## Part 3: SPI and the new example systems
+
+### SPI Master (Design Studio)
+
+1. Click **Design Studio** and choose **SPI Master**. Keep `clocks_per_half` at 2 and click Generate Specification.
+2. Read the specification: Mode 0, 8 bits, MSB first, SCLK idles low.
+3. Create the project, open the **Simulation** tab and click **Simulate RTL**, then **Verify**. It should say PASS — the decoder in the check reads 0xA5 then 0x3C from the waveform.
+4. Open **Virtual Lab**, go to **Pin Map**, set `mosi` to **SPI Bus (decoded)** and save. In **System View**, click **Run saved testbench** and then **Play System**. The decoder shows `0xA5` then `0x3C`.
+
+### New example systems (System Builder)
+
+Click **System Builder** and load any of these presets:
+
+- **Slow counter with display (clock divider)** — a clock divider ticks every 4 clocks, the tick enables a counter, and a 7-segment driver shows the count. It counts once per 4 clocks, not once per clock.
+- **Comparator: equal, greater and less** — set `a` and `b` in Test Vectors. Try 5 vs 5 (equal), 7 vs 3 (greater), 2 vs 9 (less). The outputs follow one clock later.
+- **FIFO queue: write three, read three** — write the value 5 three times, then read three times. The values come out in the same order they went in, `level` counts what is stored, and `empty` goes high when it is drained.
+- **Sensor alarm sends a byte over SPI** — set the sensor below 40 and nothing happens. Set it above 40 and the alarm starts an SPI transfer: `busy` goes high, `cs_n` goes low, and the byte goes out on MOSI.
+
+For each preset, click **Create project**, then **Verify system** in the Simulation tab, then **Run vectors** in Test Vectors. The rows are already there and are known to pass.

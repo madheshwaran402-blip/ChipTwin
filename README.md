@@ -4,14 +4,14 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 83 — backend 2.1.0, `npm test` 72/72 passed.**
+**Current state: Day 85 — backend 2.2.0, `npm test` 75/75 passed.**
 
 ## What it does
 
 **Design**
 
 - **Design Studio**: pick a template, set its parameters, review the generated specification, then review and edit the generated Verilog and testbench before a project is created. Each step waits for your confirmation.
-- **13 templates** (Day 83):
+- **14 templates** (Day 85):
   1. Counter — `counter_nbit`
   2. Sensor Threshold Alarm — `threshold_alarm`
   3. PWM Generator — `pwm_generator`
@@ -25,8 +25,9 @@ A browser-based environment that takes a chip design from an idea to simulation,
   11. Up/Down Counter — `updown_counter`
   12. Comparator — `comparator`
   13. FIFO Buffer — `fifo_buffer`
+  14. SPI Master — `spi_master`
 - **System Builder**: combine template blocks or your own projects into one system, wire outputs to inputs, rename pins, see a block diagram, and create a project from it. Custom blocks use a snapshot of a project's Verilog. Systems can also be used as blocks.
-- **System presets**: counter with display, alarm with UART, and button counter with display — each with known-good test vectors.
+- **System presets**: counter with display, alarm with UART, button counter with display, slow counter with display, comparator, FIFO queue, and alarm with SPI — each with known-good test vectors.
 
 **Verify and implement**
 
@@ -40,11 +41,11 @@ A browser-based environment that takes a chip design from an idea to simulation,
 
 **Try it against virtual hardware**
 
-- **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver or a 7-segment display.
+- **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver, a SPI Bus decoder or a 7-segment display.
 - **System View**: play a simulation back across all connected peripherals together.
 - **Interactive**: drive input pins with switches and sliders and watch the outputs respond.
 - **Quick Test**: set input values and run the design once.
-- **Virtual Lab peripherals**: LED, LED bank, 7-segment display, UART receiver, UART serial-line decoder, oscilloscope, system playback, interactive inputs.
+- **Virtual Lab peripherals**: LED, LED bank, 7-segment display, UART receiver, UART serial-line decoder, SPI Bus decoder, oscilloscope, system playback, interactive inputs.
 
 **Output**
 
@@ -52,6 +53,18 @@ A browser-based environment that takes a chip design from an idea to simulation,
 - PDF signoff report
 - Export package (ZIP): RTL, testbench, netlist, layout, timing, signoff files, PDF report and the design specification
 - Project rename, duplicate and delete (delete also removes the project's files from disk)
+
+## Example systems (System Builder presets)
+
+- Counter + 7-segment display
+- Sensor alarm sends a byte over UART
+- Button counter with display
+- Slow counter with display (clock divider)
+- Comparator: equal, greater and less
+- FIFO queue: write three, read three
+- Sensor alarm sends a byte over SPI
+
+Each preset carries test vectors that are known to pass, and `npm test` runs every preset.
 
 ## Designs taken through signoff
 
@@ -95,14 +108,14 @@ flowchart TD
 
 ## Testing
 
-`backend/selftest.js` generates every Design Studio template (with default and alternate parameters), simulates each one with Icarus Verilog, and checks real behavior: counter sequences, alarm thresholds, state durations, shift contents, debounce timing, 7-segment glyphs, UART bytes, FIFO fill/drain, and system presets. It also includes mutation tests — a deliberately broken design must be caught. It runs on every push through GitHub Actions.
+`backend/selftest.js` generates every Design Studio template (with default and alternate parameters), simulates each one with Icarus Verilog, and checks real behavior: counter sequences, alarm thresholds, state durations, shift contents, debounce timing, 7-segment glyphs, UART bytes, SPI bytes, FIFO fill/drain, and system presets. It also includes mutation tests — a deliberately broken design must be caught. It runs on every push through GitHub Actions.
 
 ```
 cd backend
 npm test
 ```
 
-**Day 83 result: 72/72 checks passed.**
+**Day 85 result: 75/75 checks passed.**
 
 ```
 cd backend

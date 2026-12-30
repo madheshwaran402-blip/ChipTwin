@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0
+
+- **SPI Master template** (Mode 0, 8 bits, MSB first) with a SPI decoder in the Virtual Lab (Pin Map: SPI Bus (decoded), System View shows each byte as hex and ASCII)
+- **New example systems**: Slow counter with display (clock divider), Comparator: equal, greater and less, FIFO queue: write three, read three, Sensor alarm sends a byte over SPI — 7 presets in total, all run by the self-test suite
+- **New templates since 2.1.0**: Clock Divider, Up/Down Counter, Comparator, FIFO Buffer, SPI Master — 14 templates in total
+- README, user guide and changelog updated for all 14 templates; `npm test` 75/75
+
+## 2.1.0
+
+- **System Builder with custom blocks**: use any of your own projects as a block, with friendly pin renaming
+- **Pin renaming**: rename any system pin, presets use friendly pin names
+- Version display on the dashboard
+
 ## 2.0.0
 
 - **System Builder**: combine template blocks into one system, wire outputs to inputs with width checking, see a block diagram, create a project from it
