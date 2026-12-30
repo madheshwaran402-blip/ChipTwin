@@ -1,63 +1,115 @@
 # ChipTwin
 
-![Template self-test](https://github.com/<your-username>/ChipTwin/actions/workflows/selftest.yml/badge.svg)
+[![Template self-test](https://github.com/madheshwaran402-blip/ChipTwin/actions/workflows/selftest.yml/badge.svg)](https://github.com/madheshwaran402-blip/ChipTwin/actions/workflows/selftest.yml)
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
+
+**Current state: Day 83 — backend 2.1.0, `npm test` 72/72 passed.**
 
 ## What it does
 
 **Design**
-- **Design Studio**: pick a template (counter, sensor threshold alarm, PWM generator, traffic light controller, shift register, button debouncer, 7-segment display driver), set its parameters, review the generated specification, then review and edit the generated Verilog and testbench before a project is created. Each step waits for your confirmation.
+
+- **Design Studio**: pick a template, set its parameters, review the generated specification, then review and edit the generated Verilog and testbench before a project is created. Each step waits for your confirmation.
+- **13 templates** (Day 83):
+  1. Counter — `counter_nbit`
+  2. Sensor Threshold Alarm — `threshold_alarm`
+  3. PWM Generator — `pwm_generator`
+  4. Traffic Light Controller — `traffic_light_ctrl`
+  5. Shift Register — `shift_register`
+  6. Button Debouncer — `button_debouncer`
+  7. 7-Segment Display Driver — `seven_seg_driver`
+  8. UART Transmitter — `uart_tx`
+  9. Edge Detector — `edge_detector`
+  10. Clock Divider — `clock_divider`
+  11. Up/Down Counter — `updown_counter`
+  12. Comparator — `comparator`
+  13. FIFO Buffer — `fifo_buffer`
+- **System Builder**: combine template blocks or your own projects into one system, wire outputs to inputs, rename pins, see a block diagram, and create a project from it. Custom blocks use a snapshot of a project's Verilog. Systems can also be used as blocks.
+- **System presets**: counter with display, alarm with UART, and button counter with display — each with known-good test vectors.
 
 **Verify and implement**
-- **Synthesis** with Yosys, producing a gate-level netlist and cell statistics
-- **Simulation** with Icarus Verilog on both the RTL and the post-synthesis netlist, with a waveform viewer parsed from real VCD output
-- **Timing analysis** with OpenSTA (WNS, TNS, critical path) from real Liberty and SPEF data
-- **One-click full flow**: paste Verilog, run OpenLane (sky130) through WSL2 and Docker, and the layout, DRC, LVS, power and metrics are imported automatically
-- **Interactive layout viewer**: pan, zoom, per-layer toggles, click-to-inspect any shape
+
+- **Verify against specification** for template projects, and **Verify system** for system projects, with a Test Vectors table for any project.
+- **Synthesis** with Yosys, producing a gate-level netlist and cell statistics.
+- **Simulation** with Icarus Verilog on both the RTL and the post-synthesis netlist, with a waveform viewer parsed from real VCD output.
+- **Timing analysis** with OpenSTA (WNS, TNS, critical path) from real Liberty and SPEF data.
+- **One-click full flow**: paste Verilog, run OpenLane (sky130) through WSL2 and Docker, and the layout, DRC, LVS, power and metrics are imported automatically.
+- **Interactive layout viewer**: pan, zoom, per-layer toggles, click-to-inspect any shape.
+- **System Check** (`npm run doctor` or the System Check page): checks every external tool and prints a fix for each failure.
 
 **Try it against virtual hardware**
-- **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver or a 7-segment display
-- **System View**: play a simulation back across all connected peripherals together
-- **Interactive**: drive input pins with switches and sliders and watch the outputs respond
-- **Quick Test**: set input values and run the design once
+
+- **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver or a 7-segment display.
+- **System View**: play a simulation back across all connected peripherals together.
+- **Interactive**: drive input pins with switches and sliders and watch the outputs respond.
+- **Quick Test**: set input values and run the design once.
+- **Virtual Lab peripherals**: LED, LED bank, 7-segment display, UART receiver, UART serial-line decoder, oscilloscope, system playback, interactive inputs.
 
 **Output**
+
 - Side-by-side project comparison (area, power, timing, cell count)
 - PDF signoff report
 - Export package (ZIP): RTL, testbench, netlist, layout, timing, signoff files, PDF report and the design specification
+- Project rename, duplicate and delete (delete also removes the project's files from disk)
+
+## Designs taken through signoff
+
+These designs were taken through the real OpenLane flow with clean DRC and LVS:
+
+| Design | Flow |
+| --- | --- |
+| spm (reference design) | OpenLane, DRC clean, LVS clean |
+| counter_4bit | OpenLane, DRC clean, LVS clean |
+| traffic_light_fsm | OpenLane, DRC clean, LVS clean |
+| alu_8bit | OpenLane, DRC clean, LVS clean |
+| button_counter system (counter + debouncer + edge detector + display) | OpenLane, 123 cells, 0.415 mW, DRC 0, LVS clean |
 
 ## Architecture
 
-```mermaid
+```
 flowchart TD
     UI["React Dashboard<br/>(Vite + Tailwind)"]
     API["Node.js + Express Backend"]
     DB[("SQLite")]
     TPL["Design Studio<br/>templates"]
-
     UI <-->|REST API| API
     API <--> DB
     API --> TPL
-
     API -->|execFile| KLayout["KLayout<br/>(Python)"]
     API -->|execFile| Yosys["Yosys"]
     API -->|execFile| Icarus["Icarus Verilog"]
     API -->|docker run| STA["OpenSTA<br/>(Docker)"]
     API -->|wsl -e bash| OpenLane["OpenLane<br/>(WSL2 + Docker)"]
-
     OpenLane -->|generates| Results["GDS / Netlist / Liberty<br/>SPEF / DRC / LVS / Power"]
     Results -->|auto-imported| API
 ```
 
+- Frontend: React (Vite, port 5173), Tailwind, `react-router-dom`
+- Backend: Node.js, Express, ESM modules, port 5000, bound to `127.0.0.1` only
+- Database: SQLite through Node's built-in `node:sqlite` (`DatabaseSync`), file `backend/chiptwin.db` (needs Node 22.13 or newer)
+- Layout rendering: Python virtual environment `eda-env` with the `klayout` package
+- Synthesis and simulation: Yosys, Icarus Verilog (`iverilog`, `vvp`) from the OSS CAD Suite
+- Timing: OpenSTA in the Docker image `openroad/opensta`
+- Physical flow: OpenLane v1.0.2 with the sky130A PDK, inside WSL2 Ubuntu, run through Docker
+
 ## Testing
 
-`backend/selftest.js` generates every Design Studio template (with default and alternate parameters), simulates each one with Icarus Verilog, and checks real behavior: counter sequences, alarm thresholds, state durations, shift contents, debounce timing and 7-segment glyphs. It runs on every push through GitHub Actions.
+`backend/selftest.js` generates every Design Studio template (with default and alternate parameters), simulates each one with Icarus Verilog, and checks real behavior: counter sequences, alarm thresholds, state durations, shift contents, debounce timing, 7-segment glyphs, UART bytes, FIFO fill/drain, and system presets. It also includes mutation tests — a deliberately broken design must be caught. It runs on every push through GitHub Actions.
 
 ```
 cd backend
 npm test
 ```
+
+**Day 83 result: 72/72 checks passed.**
+
+```
+cd backend
+npm run doctor
+```
+
+Checks the environment and prints a fix for each missing tool.
 
 ## Honest limitations
 
@@ -67,15 +119,33 @@ npm test
 - **This does not load a design onto an ESP32 or Raspberry Pi.** Only an FPGA can execute arbitrary RTL as hardware, and FPGA deployment is not implemented.
 - **ChipTwin does not reconstruct a chip's behavior from a GDSII file alone.** A GDS holds layout geometry; function and timing need the netlist and timing data that come with the design.
 - **Setup is Windows-centred**: Node.js, Python with KLayout, the OSS CAD Suite, and WSL2 + Docker Desktop for OpenSTA and OpenLane (see `docs/SETUP.md`).
+- **Top module = the first `module <name>` found in the Verilog.** Generated comments never contain the word "module" followed by a name, for this reason.
+- **Template checks read the testbench's printed lines** (`$display` formats) and, for serial signals, the parsed VCD waveform. Changing a testbench's print format can break its check.
 
 ## Running it
 
 Double-click `start.bat`, or:
+
 ```
 cd backend && node server.js
 cd frontend && npm run dev
 ```
+
+Frontend: http://localhost:5173
+Backend: http://localhost:5000 (check http://localhost:5000/api/version)
+
 The database migrates itself on startup, so `chiptwin.db` never needs deleting after an update.
+
+**First-time setup (Windows, PowerShell):**
+
+```
+git clone https://github.com/madheshwaran402-blip/ChipTwin.git
+cd ChipTwin
+.\setup.bat
+.\start.bat
+```
+
+`setup.bat` creates `eda-env`, installs KLayout, creates the data folders, runs `npm install` in `backend` and `frontend`, then runs the doctor. A FAIL for a layer you have not installed yet is expected. See `docs/SETUP.md` for the layered setup guide and `docs/USER_GUIDE.md` for worked examples.
 
 ## Why it exists
 
