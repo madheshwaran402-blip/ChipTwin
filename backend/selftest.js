@@ -42,6 +42,13 @@ const VARIANTS = {
   seven_seg: [{ hex: 0 }],
   uart_tx: [{ clocks_per_bit: 4 }],
     edge_detector: [{ rising: 0 }],
+      clock_divider: [{ divide: 2 }],
+  updown_counter: [{ width: 2 }],
+  comparator: [{ width: 2 }],
+    fifo: [
+    { width: 2, depth: 3 },
+    { width: 4, depth: 5 },
+  ],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -81,6 +88,22 @@ const MUTATIONS = {
     edge_detector: {
     describe: 'pulse follows the input level instead of the edge',
     apply: (v) => v.replace('pulse <= signal_in & ~previous;', 'pulse <= signal_in;'),
+  },
+    clock_divider: {
+    describe: 'tick comes one clock too late',
+    apply: (v) => v.replace('count == DIVIDE_BY - 1', 'count == DIVIDE_BY'),
+  },
+  updown_counter: {
+    describe: 'counting down adds instead of subtracts',
+    apply: (v) => v.replace("count <= count - 1'b1;", "count <= count + 1'b1;"),
+  },
+  comparator: {
+    describe: 'greater is true when the values are equal',
+    apply: (v) => v.replace('greater <= (a > b);', 'greater <= (a >= b);'),
+  },
+    fifo: {
+    describe: 'the full flag rises one entry early',
+    apply: (v) => v.replace('assign full = (level == DEPTH);', 'assign full = (level == DEPTH - 1);'),
   },
 }
 
@@ -828,6 +851,69 @@ vectorTest('custom blocks: unusable Verilog is rejected with a reason', () => {
     }
   })
   return problems
+})
+vectorTest('system builder: a clock divider makes a counter run slowly', () => {
+  const sys = composeSystem({
+    blocks: [
+      { id: 'b1', template: 'clock_divider', params: { divide: 4 } },
+      { id: 'b2', template: 'counter', params: { width: 4 } },
+      { id: 'b3', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [
+      { from: 'b1.tick', to: 'b2.enable' },
+      { from: 'b2.count', to: 'b3.digit' },
+    ],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  // One tick every 4 clocks, and the display lags the count by a clock: after 7 clocks the display shows 1,
+  // after 14 clocks it shows 3, after 21 clocks it shows 4
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [
+      { inputs: {}, expected: { b3_seg: '0b0000110' } },
+      { inputs: {}, expected: { b3_seg: '0b1001111' } },
+      { inputs: {}, expected: { b3_seg: '0b1100110' } },
+    ],
+    7
+  )
+  if (built.errors.length > 0) return ['vector setup failed']
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 3
+    ? []
+    : [`${result.passedCount}/3 rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`]
+})
+vectorTest('system builder: a counter feeds a FIFO that is filled and then drained', () => {
+  const sys = composeSystem({
+    blocks: [
+      { id: 'b1', template: 'counter', params: { width: 4 } },
+      { id: 'b2', template: 'fifo', params: { width: 4, depth: 4 } },
+    ],
+    connections: [{ from: 'b1.count', to: 'b2.data_in' }],
+  })
+  if (sys.error) return [sys.error]
+
+  const ports = parsePorts(sys.verilog_code, sys.top_module)
+  // Row 1: counting while writing for 3 clocks stores 0, 1, 2 (level 3).
+  // Row 2: reading for 3 clocks takes them out in order; the last value read is 2 and the queue is empty.
+  const built = buildVectorTestbench(
+    sys.top_module,
+    ports,
+    [
+      { inputs: { b1_enable: '1', b2_write_en: '1' }, expected: { b2_level: '3', b2_full: '0', b2_empty: '0' } },
+      { inputs: { b2_write_en: '0', b2_read_en: '1' }, expected: { b2_level: '0', b2_empty: '1', b2_data_out: '2' } },
+    ],
+    3
+  )
+  if (built.errors.length > 0) return [`vector setup failed: ${built.errors.map((e) => e.message).join('; ')}`]
+  const run = simulate(sys.verilog_code, built.testbench)
+  const result = evaluateVectors(built.expected, run.lines)
+  return result.passedCount === 2
+    ? []
+    : [`${result.passedCount}/2 rows passed (got ${JSON.stringify(result.results.map((r) => r.outputs))})`]
 })
 // 8. Input validation
 report(

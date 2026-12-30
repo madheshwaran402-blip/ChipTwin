@@ -10,6 +10,7 @@ import SpecCard from './SpecCard'
 import VerifyPanel from './VerifyPanel'
 import VectorTester from './VectorTester'
 import { ProjectSystemDiagram } from './SystemDiagram'
+import SystemVerifyPanel from './SystemVerifyPanel'
 
 const FILE_TYPES = [
   { value: 'gds', label: 'GDSII Layout' },

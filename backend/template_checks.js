@@ -240,6 +240,99 @@ const CHECKS = {
     if (pulses !== 2) problems.push(`expected 2 pulses in total, saw ${pulses}`)
     return problems
   },
+    clock_divider(lines, p) {
+    const rows = matches(lines, /^tick=([01])$/).map((m) => parseInt(m[1], 10))
+    const total = 4 * p.divide + 2
+    if (rows.length !== total) return [`expected ${total} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((value, i) => {
+      // tick is high after every Nth clock edge, so clock number (i + 1) is a multiple of N
+      const expected = (i + 1) % p.divide === 0 ? 1 : 0
+      if (value !== expected) problems.push(`clock ${i + 1}: tick should be ${expected} but was ${value}`)
+    })
+    return problems
+  },
+
+  updown_counter(lines, p) {
+    const vals = matches(lines, /^count=\s*(\d+)$/).map((m) => parseInt(m[1], 10))
+    if (vals.length !== 13) return [`expected 13 count lines, got ${vals.length}`]
+    const modulus = 2 ** p.width
+    let expected = 0
+    const problems = []
+    vals.forEach((got, i) => {
+      // the testbench counts up for 5 clocks, then down for 8
+      expected = i < 5 ? (expected + 1) % modulus : (expected - 1 + modulus) % modulus
+      if (got !== expected) problems.push(`clock ${i + 1}: count should be ${expected} but was ${got}`)
+    })
+    return problems
+  },
+
+  comparator(lines) {
+    const rows = matches(lines, /^a=\s*(\d+) b=\s*(\d+) eq=([01]) gt=([01]) lt=([01])$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m) => {
+      const a = parseInt(m[1], 10)
+      const b = parseInt(m[2], 10)
+      const want = { eq: a === b ? '1' : '0', gt: a > b ? '1' : '0', lt: a < b ? '1' : '0' }
+      if (m[3] !== want.eq) problems.push(`a=${a}, b=${b}: equal should be ${want.eq} but was ${m[3]}`)
+      if (m[4] !== want.gt) problems.push(`a=${a}, b=${b}: greater should be ${want.gt} but was ${m[4]}`)
+      if (m[5] !== want.lt) problems.push(`a=${a}, b=${b}: less should be ${want.lt} but was ${m[5]}`)
+    })
+    return problems
+  },
+    fifo(lines, p) {
+    const rows = matches(
+      lines,
+      /^w=([01]) r=([01]) din=\s*(\d+) dout=\s*(\d+) full=([01]) empty=([01]) level=\s*(\d+)$/
+    )
+    const total = 2 * p.depth + 8
+    if (rows.length !== total) return [`expected ${total} result lines, got ${rows.length}`]
+
+    // A small software FIFO, driven by the inputs the testbench applied on each clock
+    const problems = []
+    const queue = []
+    let dout = 0
+    let sawFull = false
+    let blockedWrite = false
+    let blockedRead = false
+
+    rows.forEach((m, i) => {
+      const write = m[1] === '1'
+      const read = m[2] === '1'
+      const din = parseInt(m[3], 10)
+
+      const wasFull = queue.length === p.depth
+      const wasEmpty = queue.length === 0
+      if (write && wasFull) blockedWrite = true
+      if (read && wasEmpty) blockedRead = true
+
+      if (read && !wasEmpty) dout = queue.shift()
+      if (write && !wasFull) queue.push(din)
+
+      const want = {
+        dout,
+        full: queue.length === p.depth ? 1 : 0,
+        empty: queue.length === 0 ? 1 : 0,
+        level: queue.length,
+      }
+      const got = {
+        dout: parseInt(m[4], 10),
+        full: parseInt(m[5], 10),
+        empty: parseInt(m[6], 10),
+        level: parseInt(m[7], 10),
+      }
+      ;['dout', 'full', 'empty', 'level'].forEach((key) => {
+        if (got[key] !== want[key]) problems.push(`clock ${i + 1}: ${key} should be ${want[key]} but was ${got[key]}`)
+      })
+      if (want.full === 1) sawFull = true
+    })
+
+    if (!sawFull) problems.push('the FIFO never became full in the testbench')
+    if (!blockedWrite) problems.push('the testbench never wrote into a full FIFO')
+    if (!blockedRead) problems.push('the testbench never read from an empty FIFO')
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

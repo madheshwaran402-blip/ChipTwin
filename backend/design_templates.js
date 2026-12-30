@@ -66,6 +66,35 @@ export const TEMPLATES = [
       { key: 'rising', label: 'Detect rising edge (1) or falling edge (0)', min: 0, max: 1, default: 1 },
     ],
   },
+    {
+    id: 'clock_divider',
+    name: 'Clock Divider',
+    description: 'Produces a one-clock tick every N clock cycles. Use it as an enable to make other blocks run slower.',
+    params: [
+      { key: 'divide', label: 'Divide clock by (clocks between ticks)', min: 2, max: 100, default: 4 },
+    ],
+  },
+  {
+    id: 'updown_counter',
+    name: 'Up/Down Counter',
+    description: 'Counts up when the up input is 1 and down when it is 0, wrapping at both ends.',
+    params: [{ key: 'width', label: 'Counter width (bits)', min: 2, max: 16, default: 4 }],
+  },
+  {
+    id: 'comparator',
+    name: 'Comparator',
+    description: 'Compares two values and reports equal, greater or less on the next clock.',
+    params: [{ key: 'width', label: 'Value width (bits)', min: 2, max: 16, default: 4 }],
+  },
+    {
+    id: 'fifo',
+    name: 'FIFO Buffer',
+    description: 'A queue: values written in come out in the same order. Has full, empty and level outputs.',
+    params: [
+      { key: 'width', label: 'Entry width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Depth (number of entries)', min: 2, max: 16, default: 4 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -957,7 +986,420 @@ endmodule
 `
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genClockDivider(p) {
+  const N = p.divide
+  const top = 'clock_divider'
+  const total = 4 * N + 2
 
+  const spec = {
+    title: `Clock Divider (tick every ${N} clocks)`,
+    summary: `Counts clock cycles and raises tick for exactly one clock cycle every ${N} cycles. It is a clock enable, not a slower clock: connect tick to the enable of other blocks to make them run ${N} times slower.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+    ],
+    outputs: [{ name: 'tick', width: 1, description: `One-clock pulse every ${N} clock cycles` }],
+    behavior: [
+      'On reset, the count and tick clear to 0.',
+      `tick goes high for one clock after every ${N}th clock edge.`,
+      `Between ticks, tick stays low for ${N - 1} clocks.`,
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'tick is a one-clock enable pulse, not a divided clock',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    output reg tick
+);
+    parameter DIVIDE_BY = ${N};
+
+    reg [15:0] count;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            count <= 16'd0;
+            tick <= 1'b0;
+        end else if (count == DIVIDE_BY - 1) begin
+            count <= 16'd0;
+            tick <= 1'b1;
+        end else begin
+            count <= count + 1'b1;
+            tick <= 1'b0;
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset;
+    wire tick;
+
+    ${top} uut (.clk(clk), .reset(reset), .tick(tick));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1;
+        #12 reset = 0;
+
+        repeat (${total}) begin
+            @(posedge clk); #1;
+            $display("tick=%b", tick);
+        end
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genUpDownCounter(p) {
+  const W = p.width
+  const top = 'updown_counter'
+
+  const spec = {
+    title: `${W}-bit Up/Down Counter`,
+    summary: `A ${W}-bit counter. While enable is 1 it counts up on each clock when up is 1 and down when up is 0. It wraps around at both ends: after ${2 ** W - 1} comes 0, and below 0 comes ${2 ** W - 1}.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'enable', width: 1, description: 'Counting enable' },
+      { name: 'up', width: 1, description: '1 = count up, 0 = count down' },
+    ],
+    outputs: [{ name: 'count', width: W, description: 'Current count value' }],
+    behavior: [
+      'On reset, count becomes 0.',
+      'With enable = 1 and up = 1, count increases by 1 on each clock.',
+      'With enable = 1 and up = 0, count decreases by 1 on each clock.',
+      'The count wraps around at both ends. With enable = 0 it holds its value.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Reset: asynchronous, active high',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  enable,
+    input  up,
+    output reg [${W - 1}:0] count
+);
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            count <= ${W}'d0;
+        else if (enable) begin
+            if (up)
+                count <= count + 1'b1;
+            else
+                count <= count - 1'b1;
+        end
+    end
+endmodule
+`
+
+  const testbench_code = `module testbench;
+    reg clk, reset, enable, up;
+    wire [${W - 1}:0] count;
+
+    ${top} uut (.clk(clk), .reset(reset), .enable(enable), .up(up), .count(count));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; enable = 0; up = 1;
+        #12 reset = 0;
+        @(posedge clk); #1 enable = 1;
+
+        repeat (5) begin
+            @(posedge clk); #1;
+            $display("count=%d", count);
+        end
+
+        up = 0;
+        repeat (8) begin
+            @(posedge clk); #1;
+            $display("count=%d", count);
+        end
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genComparator(p) {
+  const W = p.width
+  const top = 'comparator'
+  const m = 2 ** W - 1
+  const pairs = [
+    [0, 0],
+    [1, 2],
+    [2, 1],
+    [m, m],
+    [m, 0],
+    [0, m],
+  ]
+
+  const spec = {
+    title: `${W}-bit Comparator`,
+    summary: `Compares two ${W}-bit unsigned values. On each clock edge it records whether a equals b, is greater than b, or is less than b. The results appear one clock later.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'a', width: W, description: 'First value (unsigned)' },
+      { name: 'b', width: W, description: 'Second value (unsigned)' },
+    ],
+    outputs: [
+      { name: 'equal', width: 1, description: '1 when a == b' },
+      { name: 'greater', width: 1, description: '1 when a > b' },
+      { name: 'less', width: 1, description: '1 when a < b' },
+    ],
+    behavior: [
+      'On reset, all three outputs become 0.',
+      'On each clock edge, equal, greater and less are set from the current a and b.',
+      'Exactly one of the three outputs is 1 once the comparison has been registered.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'Outputs are registered, so they follow a and b by one clock',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  [${W - 1}:0] a,
+    input  [${W - 1}:0] b,
+    output reg equal,
+    output reg greater,
+    output reg less
+);
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            equal <= 1'b0;
+            greater <= 1'b0;
+            less <= 1'b0;
+        end else begin
+            equal <= (a == b);
+            greater <= (a > b);
+            less <= (a < b);
+        end
+    end
+endmodule
+`
+
+  const steps = pairs
+    .map(
+      ([a, b]) => `        a = ${W}'d${a}; b = ${W}'d${b};
+        repeat (2) @(posedge clk);
+        #1 $display("a=%d b=%d eq=%b gt=%b lt=%b", a, b, equal, greater, less);`
+    )
+    .join('\n\n')
+
+  const testbench_code = `module testbench;
+    reg clk, reset;
+    reg [${W - 1}:0] a, b;
+    wire equal, greater, less;
+
+    ${top} uut (.clk(clk), .reset(reset), .a(a), .b(b), .equal(equal), .greater(greater), .less(less));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; a = ${W}'d0; b = ${W}'d0;
+        #12 reset = 0;
+
+${steps}
+
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+function genFifo(p) {
+  const W = p.width
+  const D = p.depth
+  const top = 'fifo_buffer'
+  const M = 2 ** W
+
+  // L bits count 0..D entries; P bits address D entries
+  let L = 1
+  while (2 ** L <= D) L++
+  let P = 1
+  while (2 ** P < D) P++
+
+  // Non-zero values 1, 2, 3, ... (wrapping before they would reach 0)
+  const val = (i) => (i % (M - 1)) + 1
+
+  const spec = {
+    title: `${W}-bit x ${D}-entry FIFO`,
+    summary: `A first-in, first-out queue holding up to ${D} values of ${W} bits. A value is stored when write_en is 1 and the queue is not full; the oldest value is removed and shown on data_out when read_en is 1 and the queue is not empty. level counts the stored values.`,
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'write_en', width: 1, description: 'Store data_in (ignored when full)' },
+      { name: 'data_in', width: W, description: 'Value to store' },
+      { name: 'read_en', width: 1, description: 'Remove the oldest value (ignored when empty)' },
+    ],
+    outputs: [
+      { name: 'data_out', width: W, description: 'The value removed by the latest read (0 after reset)' },
+      { name: 'full', width: 1, description: `1 when ${D} values are stored` },
+      { name: 'empty', width: 1, description: '1 when nothing is stored' },
+      { name: 'level', width: L, description: 'Number of values stored' },
+    ],
+    behavior: [
+      'On reset, the queue is empty and data_out is 0.',
+      'A write is ignored while full; a read is ignored while empty.',
+      'Values come out in the same order they went in.',
+      'A read and a write in the same clock both happen, unless the queue is full or empty.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      `Design: ${spec.title}`,
+      'data_out is registered: it shows the value taken by the latest read',
+    ]) +
+    `module ${top} (
+    input  clk,
+    input  reset,
+    input  write_en,
+    input  [${W - 1}:0] data_in,
+    input  read_en,
+    output reg [${W - 1}:0] data_out,
+    output full,
+    output empty,
+    output reg [${L - 1}:0] level
+);
+    parameter DEPTH = ${D};
+
+    reg [${W - 1}:0] mem [0:DEPTH-1];
+    reg [${P - 1}:0] wr_ptr;
+    reg [${P - 1}:0] rd_ptr;
+
+    assign full = (level == DEPTH);
+    assign empty = (level == 0);
+
+    wire do_write = write_en && !full;
+    wire do_read = read_en && !empty;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            wr_ptr <= ${P}'d0;
+            rd_ptr <= ${P}'d0;
+            level <= ${L}'d0;
+            data_out <= ${W}'d0;
+        end else begin
+            if (do_write) begin
+                mem[wr_ptr] <= data_in;
+                if (wr_ptr == DEPTH - 1)
+                    wr_ptr <= ${P}'d0;
+                else
+                    wr_ptr <= wr_ptr + 1'b1;
+            end
+
+            if (do_read) begin
+                data_out <= mem[rd_ptr];
+                if (rd_ptr == DEPTH - 1)
+                    rd_ptr <= ${P}'d0;
+                else
+                    rd_ptr <= rd_ptr + 1'b1;
+            end
+
+            if (do_write && !do_read)
+                level <= level + 1'b1;
+            else if (do_read && !do_write)
+                level <= level - 1'b1;
+        end
+    end
+endmodule
+`
+
+  // [write, read, data]: fill it, write into a full queue, drain it, read from an empty queue, then mix
+  const steps = []
+  steps.push([0, 0, 0])
+  for (let i = 1; i <= D; i++) steps.push([1, 0, val(i)])
+  steps.push([1, 0, val(D + 1)])
+  steps.push([0, 0, 0])
+  for (let i = 0; i < D; i++) steps.push([0, 1, 0])
+  steps.push([0, 1, 0])
+  steps.push([1, 0, val(1)])
+  steps.push([1, 1, val(2)])
+  steps.push([0, 1, 0])
+  steps.push([0, 1, 0])
+
+  const calls = steps
+    .map(([w, r, d]) => `        step(1'b${w}, 1'b${r}, ${W}'d${d});`)
+    .join('\n')
+
+  const testbench_code = `module testbench;
+    reg clk, reset, write_en, read_en;
+    reg [${W - 1}:0] data_in;
+    wire [${W - 1}:0] data_out;
+    wire full, empty;
+    wire [${L - 1}:0] level;
+
+    ${top} uut (.clk(clk), .reset(reset), .write_en(write_en), .data_in(data_in), .read_en(read_en),
+                .data_out(data_out), .full(full), .empty(empty), .level(level));
+
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    task step;
+        input w;
+        input r;
+        input [${W - 1}:0] d;
+        begin
+            write_en = w;
+            read_en = r;
+            data_in = d;
+            @(posedge clk);
+            #1;
+            $display("w=%b r=%b din=%d dout=%d full=%b empty=%b level=%d", write_en, read_en, data_in, data_out, full, empty, level);
+        end
+    endtask
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, testbench);
+
+        reset = 1; write_en = 0; read_en = 0; data_in = 0;
+        #12 reset = 0;
+
+${calls}
+
+        $finish;
+    end
+endmodule
+`
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -968,6 +1410,11 @@ const GENERATORS = {
     seven_seg: genSevenSeg,
       uart_tx: genUartTx,
         edge_detector: genEdgeDetector,
+          clock_divider: genClockDivider,
+  updown_counter: genUpDownCounter,
+  comparator: genComparator,
+    fifo: genFifo,
+        
 }
 
 export function generateDesign(templateId, rawParams) {
