@@ -644,15 +644,6 @@ function ProjectDetail() {
                 Interactive
               </button>
 
-              <button
-                onClick={() => setLabView('gpio')}
-                className={`px-3 py-2 text-sm font-medium border-b-2 ${
-                  labView === 'gpio' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
-                }`}
-              >
-                GPIO Board
-              </button>
-
             {timingError && (
               <div className="mt-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded p-3 whitespace-pre-wrap font-mono">
                 {timingError}
@@ -860,6 +851,14 @@ function ProjectDetail() {
               >
                 Interactive
               </button>
+               <button
+                onClick={() => setLabView('gpio')}
+                className={`px-3 py-2 text-sm font-medium border-b-2 ${
+                  labView === 'gpio' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+                }`}
+              >
+                GPIO Board
+              </button>
               <button
                 onClick={() => setLabView('single')}
                 className={`px-3 py-2 text-sm font-medium border-b-2 ${
@@ -885,7 +884,7 @@ function ProjectDetail() {
               <SystemView projectId={id} waveform={simResult?.waveform} />
             )}
 
-
+            {labView === 'interactive' && <InteractiveSystem projectId={id} />}
             {labView === 'gpio' && <GpioBoard projectId={id} />}
             {labView === 'single' && (
               <VirtualHardwareLab waveform={simResult?.waveform} />

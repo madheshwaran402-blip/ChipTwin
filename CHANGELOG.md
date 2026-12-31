@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.2
+
+- **40°C temperature-chip demo**: Threshold Alarm (8-bit, threshold 40) on the GPIO Board — simulated temperature slider (0–100 °C), alarm LED, event log, waveform
+- **GPIO Board: temperature input**: an 8-bit sensor input can now be mapped alongside (or instead of) the 1-bit switch; the switch is now optional, the LED + at least one input is required
+- **Boundary tested honestly**: alarm is sensor > 40, strictly greater — 40 °C is OFF, 41–42 °C is ON, and the demo script says so
+- **Demo script**: `docs/DEMO-SCRIPT-40C.md`, 3 minutes, rehearsed from the GPIO Board
+- `npm test` 75/75 (no backend change)
+
 ## 2.3.1
 
 - **GPIO Board (Virtual System Designer MVP)**: a new GPIO Board tab in Virtual Lab — map 1 switch to a 1-bit GPIO input and 1 LED to a 1-bit GPIO output, flip the switch, watch the LED follow the real simulation, with an event log and a waveform below it
