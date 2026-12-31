@@ -84,6 +84,13 @@ function Sidebar() {
       </button>
 
       <button
+        onClick={() => navigate('/showcase')}
+        className="bg-amber-600 hover:bg-amber-700 text-white py-2 px-4 rounded mb-3 text-sm"
+      >
+        Showcase / Demo
+      </button>
+
+      <button
         onClick={() => setShowForm(true)}
         className="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded mb-3"
       >

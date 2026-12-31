@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+
+- **Showcase / Demo page** (`/showcase`): 30-second pitch, 3 one-click demos, proven numbers, honest limits, GitHub link — the page a visitor, judge or investor sees first
+- **counter_4bit evidence bundle**: `docs/evidence/counter_4bit/` with RUN-NOTES.md, the signoff PDF and the export ZIP from a full end-to-end run (RTL, synthesis, gate-level simulation, OpenLane, timing, signoff, layout)
+- **3-minute demo script**: `docs/DEMO-SCRIPT.md`, rehearsed from the Showcase page
+- `npm test` 75/75
+
 ## 2.2.0
 
 - **SPI Master template** (Mode 0, 8 bits, MSB first) with a SPI decoder in the Virtual Lab (Pin Map: SPI Bus (decoded), System View shows each byte as hex and ASCII)

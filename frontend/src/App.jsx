@@ -6,6 +6,7 @@ import ComparePage from './ComparePage'
 import DesignStudio from './DesignStudio'
 import SystemBuilder from './SystemBuilder'
 import SystemCheck from './SystemCheck'
+import Showcase from './Showcase'
 import ErrorBoundary from './ErrorBoundary'
 
 function App() {
@@ -16,6 +17,7 @@ function App() {
           <Sidebar />
           <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/showcase" element={<Showcase />} />
             <Route path="/project/:id" element={<ProjectDetail />} />
             <Route path="/compare" element={<ComparePage />} />
             <Route path="/design" element={<DesignStudio />} />

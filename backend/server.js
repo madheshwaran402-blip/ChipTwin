@@ -287,7 +287,7 @@ app.post('/api/projects/:id/synthesize', (req, res, next) => {
 
     const script = [
       `read_verilog design.v`,
-      `synth -top ${top_module}`,
+      `synth -top ${top_module} -noabc`,
       `write_verilog netlist.v`,
       `write_json netlist.json`,
       `stat`,
