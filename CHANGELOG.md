@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1
+
+- **GPIO Board (Virtual System Designer MVP)**: a new GPIO Board tab in Virtual Lab — map 1 switch to a 1-bit GPIO input and 1 LED to a 1-bit GPIO output, flip the switch, watch the LED follow the real simulation, with an event log and a waveform below it
+- **Mapping checks**: wrong width, wrong direction, clock/reset, and unmapped ports are all rejected with a clear error — never silently guessed
+- **Save / reload**: the GPIO mapping is saved with the project (in `pin_map_json` as `gpio_in` / `gpio_out`) and restored when you come back
+- Demo chip: Button Debouncer (`button_debouncer`, stable = 4) — switch ON → LED ON after 4 stable clocks
+- `npm test` 75/75 (no backend change)
+
 ## 2.3.0
 
 - **Showcase / Demo page** (`/showcase`): 30-second pitch, 3 one-click demos, proven numbers, honest limits, GitHub link — the page a visitor, judge or investor sees first
@@ -24,7 +32,7 @@
 
 - **System Builder**: combine template blocks into one system, wire outputs to inputs with width checking, see a block diagram, create a project from it
 - **Verify system**: structure check, unknown-value check after reset, and a regression run of the saved test vectors
-- Ready-made example systems (counter with display, sensor alarm over UART, button counter) that carry test vectors and are run by the self-test suite
+- Ready-made example systems (counter with display, sensor alarm over UART, button counter with display) that carry test vectors and are run by the self-test suite
 - New Edge Detector block (nine templates in total)
 - The dashboard shows the app version
 

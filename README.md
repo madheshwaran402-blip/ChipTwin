@@ -4,7 +4,23 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 85 — backend 2.2.0, `npm test` 75/75 passed.**
+**Current state: Day 87 — backend 2.3.1, `npm test` 75/75 passed.**
+
+## Showcase
+
+Open **Showcase / Demo** in the sidebar (`/showcase`) for the 30-second pitch, 3 one-click demos, the proven numbers, and the honest limits. It is the page a visitor, judge, or investor should see first.
+
+## Evidence
+
+The counter_4bit evidence bundle is in `docs/evidence/counter_4bit/` — RUN-NOTES.md with tool versions, date, and every failure, plus the signoff PDF and the export ZIP from a full end-to-end run (RTL, synthesis, gate-level simulation, OpenLane, timing, signoff, layout). The 3-minute demo script is in `docs/DEMO-SCRIPT.md`.
+
+**Synthesis note (Day 86):** Yosys synthesis in ChipTwin runs with `-noabc`. ABC in Yosys 0.69+24 (OSS CAD Suite) crashes with return code -2 when given a real script, even though `yosys-abc.exe` exists and runs with `-c "quit"`. The `-noabc` netlist is valid, just less optimised, and that is recorded in the counter_4bit RUN-NOTES.md.
+
+## GPIO Board (Virtual System Designer MVP, Day 87)
+
+Open any project → **Virtual Lab → GPIO Board**. Map one switch to a 1-bit GPIO input and one LED to a 1-bit GPIO output, flip the switch, and watch the LED follow the real simulation, with an event log and a waveform below it. The mapping is saved with the project and restored when you come back. Wrong width, wrong direction, clock/reset, and unmapped ports are rejected with a clear error — never silently guessed.
+
+Demo chip: Button Debouncer (`button_debouncer`, stable = 4) — switch ON → LED ON after 4 stable clocks. UART, SPI, I2C and 3D are planned, not built.
 
 ## What it does
 
@@ -41,6 +57,7 @@ A browser-based environment that takes a chip design from an idea to simulation,
 
 **Try it against virtual hardware**
 
+- **GPIO Board (Virtual System Designer MVP)**: one switch → one GPIO input, one GPIO output → one LED, event log, waveform, save / reload. See above.
 - **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver, a SPI Bus decoder or a 7-segment display.
 - **System View**: play a simulation back across all connected peripherals together.
 - **Interactive**: drive input pins with switches and sliders and watch the outputs respond.
@@ -115,7 +132,7 @@ cd backend
 npm test
 ```
 
-**Day 85 result: 75/75 checks passed.**
+**Day 87 result: 75/75 checks passed.**
 
 ```
 cd backend

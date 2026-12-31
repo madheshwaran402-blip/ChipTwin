@@ -126,7 +126,7 @@ function Showcase() {
           <li>Design Studio uses parameterized templates, not free-form AI.</li>
           <li>The virtual lab is simulation-driven, not a live clock and not real hardware.</li>
           <li>This does not load a design onto an ESP32 or Raspberry Pi, and FPGA deployment is not implemented.</li>
-          <li>The Virtual System Designer is GPIO-first in the next step; 3D is planned, not built.</li>
+          <li>The Virtual System Designer is GPIO-first — one switch, one LED, event log, save/reload. 3D is planned, not built.</li>
         </ul>
       </div>
     </div>
