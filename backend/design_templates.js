@@ -121,6 +121,24 @@ export const TEMPLATES = [
     description: 'Arithmetic Logic Unit: add, subtract, AND, OR, XOR, NOT, shift left and shift right, selected by a 3-bit operation code.',
     params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 16, default: 8 }],
   },
+  {
+    id: 'multiplier',
+    name: 'Multiplier',
+    description: 'Multiplies two numbers. The product is twice as wide as the inputs, so it never overflows.',
+    params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 8, default: 8 }],
+  },
+  {
+    id: 'divider',
+    name: 'Divider',
+    description: 'Divides one number by another. Gives the quotient, the remainder, and a divide-by-zero flag.',
+    params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 8, default: 8 }],
+  },
+  {
+    id: 'barrel_shifter',
+    name: 'Barrel Shifter',
+    description: 'Shifts a number left or right by any amount in a single step, selected by a direction input.',
+    params: [{ key: 'width', label: 'Data width (bits)', min: 2, max: 8, default: 8 }],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -1779,6 +1797,187 @@ function genAlu(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genMultiplier(p) {
+  const W = p.width
+  const top = 'multiplier_nbit'
+
+  const spec = {
+    title: W + '-bit Multiplier',
+    summary: 'A ' + W + '-bit multiplier. It multiplies a and b and gives a ' + (2 * W) + '-bit product, so the result never overflows.',
+    inputs: [
+      { name: 'a', width: W, description: 'First operand' },
+      { name: 'b', width: W, description: 'Second operand' },
+    ],
+    outputs: [
+      { name: 'product', width: 2 * W, description: 'a * b' },
+    ],
+    behavior: [
+      'product is a * b.',
+      'The product is ' + (2 * W) + ' bits wide, so it always fits.',
+      'The result is combinational — it changes as soon as a or b changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] a,\n' +
+    '    input  [' + (W - 1) + ':0] b,\n' +
+    '    output [' + (2 * W - 1) + ':0] product\n' +
+    ');\n' +
+    '    assign product = a * b;\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] a, b;\n' +
+    '    wire [' + (2 * W - 1) + ':0] product;\n' +
+    '\n' +
+    '    ' + top + ' uut (.a(a), .b(b), .product(product));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        a = 0; b = 0; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        a = 1; b = 2; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        a = 3; b = 4; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        a = 10; b = 10; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        a = 15; b = 15; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        a = 255; b = 2; #10 $display("a=%d b=%d product=%d", a, b, product);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDivider(p) {
+  const W = p.width
+  const top = 'divider_nbit'
+
+  const spec = {
+    title: W + '-bit Divider',
+    summary: 'A ' + W + '-bit divider. It divides a by b and gives the quotient and the remainder. Dividing by zero gives quotient 0, remainder 0, and div_by_zero 1 — never an unknown value.',
+    inputs: [
+      { name: 'a', width: W, description: 'Dividend (number to divide)' },
+      { name: 'b', width: W, description: 'Divisor (number to divide by)' },
+    ],
+    outputs: [
+      { name: 'quotient', width: W, description: 'a divided by b, rounded down' },
+      { name: 'remainder', width: W, description: 'What is left over after the division' },
+      { name: 'div_by_zero', width: 1, description: '1 when b is zero' },
+    ],
+    behavior: [
+      'quotient is a / b rounded down, remainder is a % b.',
+      'When b is 0, quotient is 0, remainder is 0, and div_by_zero is 1.',
+      'The result is combinational — it changes as soon as a or b changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] a,\n' +
+    '    input  [' + (W - 1) + ':0] b,\n' +
+    '    output [' + (W - 1) + ':0] quotient,\n' +
+    '    output [' + (W - 1) + ':0] remainder,\n' +
+    '    output div_by_zero\n' +
+    ');\n' +
+    '    assign div_by_zero = (b == ' + W + "'d0);\n" +
+    '    assign quotient = div_by_zero ? ' + W + "'d0 : a / b;\n" +
+    '    assign remainder = div_by_zero ? ' + W + "'d0 : a % b;\n" +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] a, b;\n' +
+    '    wire [' + (W - 1) + ':0] quotient, remainder;\n' +
+    '    wire div_by_zero;\n' +
+    '\n' +
+    '    ' + top + ' uut (.a(a), .b(b), .quotient(quotient), .remainder(remainder), .div_by_zero(div_by_zero));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        a = 10; b = 2; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        a = 10; b = 3; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        a = 0; b = 5; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        a = 255; b = 16; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        a = 7; b = 7; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        a = 100; b = 0; #10 $display("a=%d b=%d quotient=%d remainder=%d div_by_zero=%d", a, b, quotient, remainder, div_by_zero);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genBarrelShifter(p) {
+  const W = p.width
+  const S = Math.ceil(Math.log2(W))
+  const top = 'barrel_shifter'
+
+  const spec = {
+    title: W + '-bit Barrel Shifter',
+    summary: 'A ' + W + '-bit barrel shifter. It shifts data_in left or right by shift_amt in a single step, with no clock.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'Number to shift' },
+      { name: 'shift_amt', width: S, description: 'How many places to shift (0 to ' + (W - 1) + ')' },
+      { name: 'direction', width: 1, description: '0 = shift left, 1 = shift right' },
+    ],
+    outputs: [
+      { name: 'data_out', width: W, description: 'Shifted result' },
+    ],
+    behavior: [
+      'direction 0: data_out is data_in shifted left by shift_amt, bits shifted out are lost.',
+      'direction 1: data_out is data_in shifted right by shift_amt, bits shifted out are lost.',
+      'The result is combinational — it changes as soon as an input changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    input  [' + (S - 1) + ':0] shift_amt,\n' +
+    '    input  direction,\n' +
+    '    output reg [' + (W - 1) + ':0] data_out\n' +
+    ');\n' +
+    '    always @* begin\n' +
+    '        if (direction == 1\'b0)\n' +
+    '            data_out = data_in << shift_amt;\n' +
+    '        else\n' +
+    '            data_out = data_in >> shift_amt;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    reg [' + (S - 1) + ':0] shift_amt;\n' +
+    '    reg direction;\n' +
+    '    wire [' + (W - 1) + ':0] data_out;\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .shift_amt(shift_amt), .direction(direction), .data_out(data_out));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        data_in = 178; shift_amt = 1; direction = 0; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        data_in = 178; shift_amt = 1; direction = 1; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        data_in = 178; shift_amt = 3; direction = 0; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        data_in = 178; shift_amt = 3; direction = 1; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        data_in = 255; shift_amt = 2; direction = 0; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        data_in = 1; shift_amt = 7; direction = 0; #10 $display("data=%d shift=%d dir=%d out=%d", data_in, shift_amt, direction, data_out);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -1798,7 +1997,9 @@ const GENERATORS = {
   adder: genAdder,
   subtractor: genSubtractor,
   alu: genAlu,
-        
+    multiplier: genMultiplier,
+  divider: genDivider,
+  barrel_shifter: genBarrelShifter,     
 }
 
 export function generateDesign(templateId, rawParams) {

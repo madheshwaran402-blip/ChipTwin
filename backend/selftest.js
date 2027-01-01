@@ -53,6 +53,9 @@ const VARIANTS = {
    adder: [{ width: 4 }],
   subtractor: [{ width: 4 }],
   alu: [{ width: 4 }],
+   multiplier: [{ width: 4 }],
+  divider: [{ width: 4 }],
+  barrel_shifter: [{ width: 4 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -127,6 +130,18 @@ const MUTATIONS = {
   alu: {
     describe: 'AND gives OR instead',
     apply: (v) => v.replace('result = a & b', 'result = a | b'),
+  },
+   multiplier: {
+    describe: 'multiplies by adding instead',
+    apply: (v) => v.replace('a * b', 'a + b'),
+  },
+  divider: {
+    describe: 'quotient is the remainder instead',
+    apply: (v) => v.replace('a / b', 'a % b'),
+  },
+  barrel_shifter: {
+    describe: 'left shift goes right instead',
+    apply: (v) => v.replace('data_in << shift_amt', 'data_in >> shift_amt'),
   },
 }
 

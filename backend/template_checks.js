@@ -461,6 +461,50 @@ const CHECKS = {
     })
     return problems
   },
+   multiplier(lines, p) {
+    const rows = matches(lines, /^a=\s*(\d+)\s+b=\s*(\d+)\s+product=\s*(\d+)$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m) => {
+      const a = parseInt(m[1], 10)
+      const b = parseInt(m[2], 10)
+      const expected = a * b
+      if (parseInt(m[3], 10) !== expected) problems.push(`a=${a} b=${b}: product should be ${expected} but was ${m[3]}`)
+    })
+    return problems
+  },
+
+  divider(lines, p) {
+    const rows = matches(lines, /^a=\s*(\d+)\s+b=\s*(\d+)\s+quotient=\s*(\d+)\s+remainder=\s*(\d+)\s+div_by_zero=([01])$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m) => {
+      const a = parseInt(m[1], 10)
+      const b = parseInt(m[2], 10)
+      const expectedQ = b === 0 ? 0 : Math.floor(a / b)
+      const expectedR = b === 0 ? 0 : a % b
+      const expectedDbz = b === 0 ? '1' : '0'
+      if (parseInt(m[3], 10) !== expectedQ) problems.push(`a=${a} b=${b}: quotient should be ${expectedQ} but was ${m[3]}`)
+      if (parseInt(m[4], 10) !== expectedR) problems.push(`a=${a} b=${b}: remainder should be ${expectedR} but was ${m[4]}`)
+      if (m[5] !== expectedDbz) problems.push(`a=${a} b=${b}: div_by_zero should be ${expectedDbz} but was ${m[5]}`)
+    })
+    return problems
+  },
+
+  barrel_shifter(lines, p) {
+    const rows = matches(lines, /^data=\s*(\d+)\s+shift=\s*(\d+)\s+dir=([01])\s+out=\s*(\d+)$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const mask = 2 ** p.width - 1
+    rows.forEach((m) => {
+      const data = parseInt(m[1], 10)
+      const shift = parseInt(m[2], 10)
+      const dir = m[3]
+      const expected = dir === '0' ? (data << shift) & mask : data >> shift
+      if (parseInt(m[4], 10) !== expected) problems.push(`data=${data} shift=${shift} dir=${dir}: out should be ${expected} but was ${m[4]}`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

@@ -52,6 +52,9 @@ const KEYWORDS = {
    adder: ['add', 'adder', 'addition', 'sum', 'plus'],
   subtractor: ['subtract', 'subtractor', 'subtraction', 'minus', 'difference'],
   alu: ['alu', 'arithmetic', 'logic', 'operation', 'calculate', 'calculator'],
+   multiplier: ['multiply', 'multiplier', 'multiplication', 'times', 'product'],
+  divider: ['divide', 'divider', 'division', 'quotient', 'remainder'],
+  barrel_shifter: ['shift', 'shifter', 'barrel', 'rotate'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.
