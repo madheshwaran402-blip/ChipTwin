@@ -4,7 +4,7 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 87 — backend 2.3.1, `npm test` 75/75 passed.**
+**Current state: Day 89 — backend 2.3.3, `npm test` 75/75 passed, 28/28 manual tests passing.**
 
 ## Showcase
 
@@ -21,6 +21,14 @@ The counter_4bit evidence bundle is in `docs/evidence/counter_4bit/` — RUN-NOT
 Open any project → **Virtual Lab → GPIO Board**. Map one switch to a 1-bit GPIO input and one LED to a 1-bit GPIO output, flip the switch, and watch the LED follow the real simulation, with an event log and a waveform below it. The mapping is saved with the project and restored when you come back. Wrong width, wrong direction, clock/reset, and unmapped ports are rejected with a clear error — never silently guessed.
 
 Demo chip: Button Debouncer (`button_debouncer`, stable = 4) — switch ON → LED ON after 4 stable clocks. UART, SPI, I2C and 3D are planned, not built.
+
+## 40°C temperature-chip demo (Day 88)
+
+Threshold Alarm (`threshold_alarm`, 8-bit, threshold 40) on the GPIO Board — simulated temperature slider (0–100 °C), alarm LED, event log, waveform. The alarm is sensor **> 40**, strictly greater: 35 °C OFF, **40 °C OFF**, 41–42 °C ON, back to 36 °C OFF. The sensor value is a configured simulated input, not a real sensor. Demo script: `docs/DEMO-SCRIPT-40C.md`.
+
+## 28 test cases (Day 89)
+
+`docs/TEST-LOG-DAY89.md` — 28 tests, all passing, logs in `docs/test-logs/`: core flow (12), Virtual System MVP (8), temperature demo (5), robustness (3). Two corrections recorded in the log: 40°C is OFF (alarm is sensor > 40), and synthesis runs with `-noabc`.
 
 ## What it does
 
@@ -57,7 +65,7 @@ Demo chip: Button Debouncer (`button_debouncer`, stable = 4) — switch ON → L
 
 **Try it against virtual hardware**
 
-- **GPIO Board (Virtual System Designer MVP)**: one switch → one GPIO input, one GPIO output → one LED, event log, waveform, save / reload. See above.
+- **GPIO Board (Virtual System Designer MVP)**: one switch → one GPIO input, one GPIO output → one LED, plus a simulated temperature sensor → an 8-bit input, event log, waveform, save / reload. See above.
 - **Pin Map**: connect a chip's real output pins to LEDs, LED banks, a UART receiver, a SPI Bus decoder or a 7-segment display.
 - **System View**: play a simulation back across all connected peripherals together.
 - **Interactive**: drive input pins with switches and sliders and watch the outputs respond.
@@ -132,7 +140,7 @@ cd backend
 npm test
 ```
 
-**Day 87 result: 75/75 checks passed.**
+**Day 89 result: 75/75 checks passed, plus 28/28 manual tests passing.**
 
 ```
 cd backend

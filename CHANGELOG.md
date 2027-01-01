@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.3
+
+- **28 test cases, all passing**: `docs/TEST-LOG-DAY89.md` — core flow (12), Virtual System MVP (8), temperature demo (5), robustness (3), each with a log file or screenshot in `docs/test-logs/`
+- **Two corrections recorded in the log**: temperature 40°C is OFF (alarm is sensor > 40, strictly greater), and synthesis runs with `-noabc` (ABC crashes with return code -2)
+- **Robustness proven**: counter_4bit re-run from RUN-NOTES.md alone, database backup + restore with no history lost, deliberately broken RTL fails with a readable error naming the stage
+- `npm test` 75/75
+
 ## 2.3.2
 
 - **40°C temperature-chip demo**: Threshold Alarm (8-bit, threshold 40) on the GPIO Board — simulated temperature slider (0–100 °C), alarm LED, event log, waveform
