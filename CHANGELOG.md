@@ -1,10 +1,18 @@
 # Changelog
 
+## 2.4.1
+
+- **3 new templates (17 in total)**: Adder, Subtractor, ALU 8-bit — each with generator, spec, testbench, behaviour check and mutation test
+- **ALU**: 8 operations on a 3-bit code — add, subtract, AND, OR, XOR, NOT, shift left, shift right — with carry and zero flags
+- **Guided wizard**: the 3 new templates are findable by plain words ("add two numbers", "subtract", "alu")
+- `npm test` 84/84 (75 + 9: one default + one variant + one mutation per new template)
+
 ## 2.4.0
 
 - **Guided idea-to-chip wizard** (`/guided`): type an idea in plain words, ChipTwin maps it to the templates and presets it already has, and guides you through 5 stages to a working project
 - **Fail-fast, stage by stage**: Stage 1 rejects an idea with no matching block; Stage 2 rejects an out-of-range parameter and a wrong-width connection at the connection stage; Stage 3 checks the spec (inputs, outputs, behaviour, top module); Stage 4 creates the project and runs a smoke-test simulation — a later stage never runs until the earlier one passes
 - **Honest limit**: the wizard maps words to existing blocks — it cannot invent a new chip type from words alone, and it says so at Stage 1
+- **Fix (same version)**: the matcher counted stopwords ("and", "that") and prefixes ("reads" matched "read"), so wrong ideas matched — now exact keyword match only, with word variants listed explicitly
 - `npm test` 75/75 (no backend change)
 
 ## 2.3.3

@@ -103,6 +103,24 @@ export const TEMPLATES = [
       { key: 'clocks_per_half', label: 'System clocks per half period of SCLK', min: 1, max: 50, default: 2 },
     ],
   },
+  {
+    id: 'adder',
+    name: 'Adder',
+    description: 'Adds two numbers. Gives the sum and a carry out when the result overflows.',
+    params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 16, default: 8 }],
+  },
+  {
+    id: 'subtractor',
+    name: 'Subtractor',
+    description: 'Subtracts one number from another. Gives the difference and a borrow out when the first number is smaller.',
+    params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 16, default: 8 }],
+  },
+  {
+    id: 'alu',
+    name: 'ALU 8-bit',
+    description: 'Arithmetic Logic Unit: add, subtract, AND, OR, XOR, NOT, shift left and shift right, selected by a 3-bit operation code.',
+    params: [{ key: 'width', label: 'Operand width (bits)', min: 2, max: 16, default: 8 }],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -1563,6 +1581,204 @@ endmodule
 `
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genAdder(p) {
+  const W = p.width
+  const top = 'adder_nbit'
+
+  const spec = {
+    title: W + '-bit Adder',
+    summary: 'A ' + W + '-bit adder. It adds a and b and gives the sum, plus a carry out when the result does not fit in ' + W + ' bits.',
+    inputs: [
+      { name: 'a', width: W, description: 'First operand' },
+      { name: 'b', width: W, description: 'Second operand' },
+    ],
+    outputs: [
+      { name: 'sum', width: W, description: 'a + b, low ' + W + ' bits' },
+      { name: 'carry', width: 1, description: '1 when a + b overflows ' + W + ' bits' },
+    ],
+    behavior: [
+      'sum is (a + b) modulo 2^' + W + '.',
+      'carry is 1 when a + b is 2^' + W + ' or more, otherwise 0.',
+      'The result is combinational — it changes as soon as a or b changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] a,\n' +
+    '    input  [' + (W - 1) + ':0] b,\n' +
+    '    output [' + (W - 1) + ':0] sum,\n' +
+    '    output carry\n' +
+    ');\n' +
+    '    assign {carry, sum} = a + b;\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] a, b;\n' +
+    '    wire [' + (W - 1) + ':0] sum;\n' +
+    '    wire carry;\n' +
+    '\n' +
+    '    ' + top + ' uut (.a(a), .b(b), .sum(sum), .carry(carry));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        a = 0; b = 0; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        a = 1; b = 2; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        a = 100; b = 50; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        a = 200; b = 100; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        a = 255; b = 1; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        a = 255; b = 255; #10 $display("a=%d b=%d sum=%d carry=%d", a, b, sum, carry);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genSubtractor(p) {
+  const W = p.width
+  const top = 'subtractor_nbit'
+
+  const spec = {
+    title: W + '-bit Subtractor',
+    summary: 'A ' + W + '-bit subtractor. It subtracts b from a and gives the difference, plus a borrow out when a is smaller than b.',
+    inputs: [
+      { name: 'a', width: W, description: 'Number to subtract from' },
+      { name: 'b', width: W, description: 'Number to subtract' },
+    ],
+    outputs: [
+      { name: 'diff', width: W, description: 'a - b, low ' + W + ' bits' },
+      { name: 'borrow', width: 1, description: '1 when a is smaller than b' },
+    ],
+    behavior: [
+      'diff is (a - b) modulo 2^' + W + '.',
+      'borrow is 1 when a is smaller than b, otherwise 0.',
+      'The result is combinational — it changes as soon as a or b changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] a,\n' +
+    '    input  [' + (W - 1) + ':0] b,\n' +
+    '    output [' + (W - 1) + ':0] diff,\n' +
+    '    output borrow\n' +
+    ');\n' +
+    '    assign {borrow, diff} = a - b;\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] a, b;\n' +
+    '    wire [' + (W - 1) + ':0] diff;\n' +
+    '    wire borrow;\n' +
+    '\n' +
+    '    ' + top + ' uut (.a(a), .b(b), .diff(diff), .borrow(borrow));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        a = 5; b = 3; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        a = 3; b = 5; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        a = 0; b = 0; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        a = 100; b = 50; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        a = 50; b = 100; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        a = 255; b = 255; #10 $display("a=%d b=%d diff=%d borrow=%d", a, b, diff, borrow);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genAlu(p) {
+  const W = p.width
+  const top = 'alu_nbit'
+
+  const spec = {
+    title: W + '-bit ALU',
+    summary: 'An arithmetic logic unit. A 3-bit operation code selects add, subtract, AND, OR, XOR, NOT, shift left or shift right.',
+    inputs: [
+      { name: 'a', width: W, description: 'First operand' },
+      { name: 'b', width: W, description: 'Second operand (ignored by NOT and the shifts)' },
+      { name: 'op', width: 3, description: 'Operation: 000 add, 001 subtract, 010 AND, 011 OR, 100 XOR, 101 NOT, 110 shift left, 111 shift right' },
+    ],
+    outputs: [
+      { name: 'result', width: W, description: 'Result of the selected operation' },
+      { name: 'carry', width: 1, description: 'Overflow for add, borrow for subtract, bit shifted out for the shifts, 0 otherwise' },
+      { name: 'zero', width: 1, description: '1 when the result is zero' },
+    ],
+    behavior: [
+      'op 000: result is a + b, carry is the overflow.',
+      'op 001: result is a - b, carry is 1 when a is smaller than b.',
+      'op 010, 011, 100: result is a AND b, a OR b, a XOR b. Carry is 0.',
+      'op 101: result is NOT a. Carry is 0.',
+      'op 110: result is a shifted left by 1, carry is the bit shifted out.',
+      'op 111: result is a shifted right by 1, carry is the bit shifted out.',
+      'zero is 1 when the result is zero, otherwise 0.',
+      'The result is combinational — it changes as soon as a, b or op changes, with no clock.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] a,\n' +
+    '    input  [' + (W - 1) + ':0] b,\n' +
+    '    input  [2:0] op,\n' +
+    '    output reg [' + (W - 1) + ':0] result,\n' +
+    '    output reg carry,\n' +
+    '    output zero\n' +
+    ');\n' +
+    '    assign zero = (result == ' + W + "'d0);\n" +
+    '    always @* begin\n' +
+    '        case (op)\n' +
+    "            3'b000: {carry, result} = a + b;\n" +
+    "            3'b001: {carry, result} = a - b;\n" +
+    "            3'b010: begin result = a & b; carry = 1'b0; end\n" +
+    "            3'b011: begin result = a | b; carry = 1'b0; end\n" +
+    "            3'b100: begin result = a ^ b; carry = 1'b0; end\n" +
+    "            3'b101: begin result = ~a; carry = 1'b0; end\n" +
+    "            3'b110: begin result = {a[" + (W - 2) + ":0], 1'b0}; carry = a[" + (W - 1) + ']; end\n' +
+    "            3'b111: begin result = {1'b0, a[" + (W - 1) + ':1]}; carry = a[0]; end\n' +
+    '            default: begin result = ' + W + "'d0; carry = 1'b0; end\n" +
+    '        endcase\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] a, b;\n' +
+    '    reg [2:0] op;\n' +
+    '    wire [' + (W - 1) + ':0] result;\n' +
+    '    wire carry, zero;\n' +
+    '\n' +
+    '    ' + top + ' uut (.a(a), .b(b), .op(op), .result(result), .carry(carry), .zero(zero));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        a = 100; b = 50; op = 3\'b000; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 50; b = 100; op = 3\'b001; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 170; b = 204; op = 3\'b010; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 170; b = 204; op = 3\'b011; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 170; b = 204; op = 3\'b100; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 170; b = 0; op = 3\'b101; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 129; b = 0; op = 3\'b110; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        a = 129; b = 0; op = 3\'b111; #10 $display("op=%d a=%d b=%d result=%d carry=%d zero=%d", op, a, b, result, carry, zero);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -1579,6 +1795,9 @@ const GENERATORS = {
     fifo: genFifo,
       fifo: genFifo,
   spi_master: genSpiMaster,
+  adder: genAdder,
+  subtractor: genSubtractor,
+  alu: genAlu,
         
 }
 

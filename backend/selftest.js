@@ -50,6 +50,9 @@ const VARIANTS = {
     { width: 4, depth: 5 },
   ],
    spi_master: [{ clocks_per_half: 1 }],
+   adder: [{ width: 4 }],
+  subtractor: [{ width: 4 }],
+  alu: [{ width: 4 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -112,6 +115,18 @@ const MUTATIONS = {
       v
         .replace('mosi <= data_in[7];', 'mosi <= ~data_in[7];')
         .replace('mosi <= shift[6 - bit_index];', 'mosi <= ~shift[6 - bit_index];'),
+  },
+  adder: {
+    describe: 'adds by subtracting instead',
+    apply: (v) => v.replace('a + b', 'a - b'),
+  },
+  subtractor: {
+    describe: 'subtracts by adding instead',
+    apply: (v) => v.replace('a - b', 'a + b'),
+  },
+  alu: {
+    describe: 'AND gives OR instead',
+    apply: (v) => v.replace('result = a & b', 'result = a | b'),
   },
 }
 

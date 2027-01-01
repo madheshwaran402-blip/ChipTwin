@@ -402,6 +402,65 @@ const CHECKS = {
     }
     return problems
   },
+  adder(lines, p) {
+    const rows = matches(lines, /^a=\s*(\d+)\s+b=\s*(\d+)\s+sum=\s*(\d+)\s+carry=([01])$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const M = 2 ** p.width
+    rows.forEach((m) => {
+      const a = parseInt(m[1], 10)
+      const b = parseInt(m[2], 10)
+      const expectedSum = (a + b) % M
+      const expectedCarry = a + b >= M ? '1' : '0'
+      if (parseInt(m[3], 10) !== expectedSum) problems.push(`a=${a} b=${b}: sum should be ${expectedSum} but was ${m[3]}`)
+      if (m[4] !== expectedCarry) problems.push(`a=${a} b=${b}: carry should be ${expectedCarry} but was ${m[4]}`)
+    })
+    return problems
+  },
+
+  subtractor(lines, p) {
+    const rows = matches(lines, /^a=\s*(\d+)\s+b=\s*(\d+)\s+diff=\s*(\d+)\s+borrow=([01])$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const M = 2 ** p.width
+    rows.forEach((m) => {
+      const a = parseInt(m[1], 10)
+      const b = parseInt(m[2], 10)
+      const expectedDiff = ((a - b) % M + M) % M
+      const expectedBorrow = a < b ? '1' : '0'
+      if (parseInt(m[3], 10) !== expectedDiff) problems.push(`a=${a} b=${b}: diff should be ${expectedDiff} but was ${m[3]}`)
+      if (m[4] !== expectedBorrow) problems.push(`a=${a} b=${b}: borrow should be ${expectedBorrow} but was ${m[4]}`)
+    })
+    return problems
+  },
+
+  alu(lines, p) {
+    const rows = matches(lines, /^op=\s*(\d+)\s+a=\s*(\d+)\s+b=\s*(\d+)\s+result=\s*(\d+)\s+carry=([01])\s+zero=([01])$/)
+    if (rows.length !== 8) return [`expected 8 result lines, got ${rows.length}`]
+    const problems = []
+    const M = 2 ** p.width
+    const mask = M - 1
+    rows.forEach((m) => {
+      const op = parseInt(m[1], 10)
+      const a = parseInt(m[2], 10)
+      const b = parseInt(m[3], 10)
+      let expectedResult
+      let expectedCarry
+      if (op === 0) { expectedResult = (a + b) % M; expectedCarry = a + b >= M ? '1' : '0' }
+      else if (op === 1) { expectedResult = ((a - b) % M + M) % M; expectedCarry = a < b ? '1' : '0' }
+      else if (op === 2) { expectedResult = a & b; expectedCarry = '0' }
+      else if (op === 3) { expectedResult = a | b; expectedCarry = '0' }
+      else if (op === 4) { expectedResult = a ^ b; expectedCarry = '0' }
+      else if (op === 5) { expectedResult = ~a & mask; expectedCarry = '0' }
+      else if (op === 6) { expectedResult = (a << 1) & mask; expectedCarry = ((a >> (p.width - 1)) & 1).toString() }
+      else { expectedResult = a >> 1; expectedCarry = (a & 1).toString() }
+      const expectedZero = expectedResult === 0 ? '1' : '0'
+      if (parseInt(m[4], 10) !== expectedResult) problems.push(`op=${op} a=${a} b=${b}: result should be ${expectedResult} but was ${m[4]}`)
+      if (m[5] !== expectedCarry) problems.push(`op=${op} a=${a} b=${b}: carry should be ${expectedCarry} but was ${m[5]}`)
+      if (m[6] !== expectedZero) problems.push(`op=${op} a=${a} b=${b}: zero should be ${expectedZero} but was ${m[6]}`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

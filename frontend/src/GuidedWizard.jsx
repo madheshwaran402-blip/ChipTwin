@@ -49,6 +49,9 @@ const KEYWORDS = {
   comparator_check: ['compare', 'equal', 'greater', 'less'],
   fifo_queue: ['fifo', 'queue'],
   counter_display: ['counter', 'counts', 'display', 'displays', 'seven'],
+   adder: ['add', 'adder', 'addition', 'sum', 'plus'],
+  subtractor: ['subtract', 'subtractor', 'subtraction', 'minus', 'difference'],
+  alu: ['alu', 'arithmetic', 'logic', 'operation', 'calculate', 'calculator'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.
