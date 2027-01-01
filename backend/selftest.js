@@ -56,6 +56,9 @@ const VARIANTS = {
    multiplier: [{ width: 4 }],
   divider: [{ width: 4 }],
   barrel_shifter: [{ width: 4 }],
+   register_file: [{ width: 4 }],
+  ram: [{ width: 4 }],
+  rom: [{ width: 4 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -142,6 +145,18 @@ const MUTATIONS = {
   barrel_shifter: {
     describe: 'left shift goes right instead',
     apply: (v) => v.replace('data_in << shift_amt', 'data_in >> shift_amt'),
+  },
+  register_file: {
+    describe: 'written data is inverted',
+    apply: (v) => v.replace('regs[write_addr] <= write_data;', 'regs[write_addr] <= ~write_data;'),
+  },
+  ram: {
+    describe: 'written data is inverted',
+    apply: (v) => v.replace('mem[addr] <= write_data;', 'mem[addr] <= ~write_data;'),
+  },
+  rom: {
+    describe: 'ROM contents are wrong (times 16 instead of 17)',
+    apply: (v) => v.replace('rom[i] = i * 17;', 'rom[i] = i * 16;'),
   },
 }
 

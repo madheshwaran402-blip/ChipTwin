@@ -55,6 +55,9 @@ const KEYWORDS = {
    multiplier: ['multiply', 'multiplier', 'multiplication', 'times', 'product'],
   divider: ['divide', 'divider', 'division', 'quotient', 'remainder'],
   barrel_shifter: ['shift', 'shifter', 'barrel', 'rotate'],
+   register_file: ['register', 'registers', 'file', 'store', 'memory'],
+  ram: ['ram', 'memory', 'store'],
+  rom: ['rom', 'lookup', 'table', 'constant', 'fixed'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

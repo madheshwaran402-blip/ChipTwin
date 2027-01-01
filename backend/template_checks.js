@@ -505,6 +505,58 @@ const CHECKS = {
     })
     return problems
   },
+   register_file(lines, p) {
+    const rows = matches(lines, /^addr=\s*(\d+)\s+data=\s*(\d+)$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const mask = 2 ** p.width - 1
+    const expected = [
+      [0, 0],
+      [0, 170 & mask],
+      [1, 85 & mask],
+      [2, 51 & mask],
+      [0, 0],
+      [3, 0],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`line ${i + 1}: addr should be ${expected[i][0]} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== expected[i][1]) problems.push(`line ${i + 1}: data should be ${expected[i][1]} but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  ram(lines, p) {
+    const rows = matches(lines, /^addr=\s*(\d+)\s+data=\s*(\d+)$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const mask = 2 ** p.width - 1
+    const expected = [
+      [0, 170 & mask],
+      [1, 85 & mask],
+      [0, 0],
+      [2, 0],
+      [3, 255 & mask],
+      [1, 85 & mask],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`line ${i + 1}: addr should be ${expected[i][0]} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== expected[i][1]) problems.push(`line ${i + 1}: data should be ${expected[i][1]} but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  rom(lines, p) {
+    const rows = matches(lines, /^addr=\s*(\d+)\s+data=\s*(\d+)$/)
+    if (rows.length !== 6) return [`expected 6 result lines, got ${rows.length}`]
+    const problems = []
+    const mask = 2 ** p.width - 1
+    rows.forEach((m) => {
+      const addr = parseInt(m[1], 10)
+      const expected = (addr * 17) & mask
+      if (parseInt(m[2], 10) !== expected) problems.push(`addr=${addr}: data should be ${expected} but was ${m[2]}`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

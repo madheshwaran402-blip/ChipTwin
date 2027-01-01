@@ -139,6 +139,33 @@ export const TEMPLATES = [
     description: 'Shifts a number left or right by any amount in a single step, selected by a direction input.',
     params: [{ key: 'width', label: 'Data width (bits)', min: 2, max: 8, default: 8 }],
   },
+   {
+    id: 'register_file',
+    name: 'Register File',
+    description: 'A small set of registers. Write one address and read a different address at the same time.',
+    params: [
+      { key: 'width', label: 'Register width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Number of registers', min: 2, max: 16, default: 4 },
+    ],
+  },
+  {
+    id: 'ram',
+    name: 'RAM',
+    description: 'Single-port memory. Write when write_en is 1, read when it is 0, one address at a time.',
+    params: [
+      { key: 'width', label: 'Word width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Number of words', min: 2, max: 16, default: 4 },
+    ],
+  },
+  {
+    id: 'rom',
+    name: 'ROM',
+    description: 'Read-only memory with fixed contents. Address i holds i times 17. No clock, no write.',
+    params: [
+      { key: 'width', label: 'Word width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Number of words', min: 2, max: 16, default: 4 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -1978,6 +2005,234 @@ function genBarrelShifter(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genRegisterFile(p) {
+  const W = p.width
+  const D = p.depth
+  const A = Math.ceil(Math.log2(D))
+  const top = 'register_file'
+
+  const spec = {
+    title: W + '-bit Register File (' + D + ' registers)',
+    summary: 'A register file with ' + D + ' registers of ' + W + ' bits. Write one address and read a different address at the same time. Reset clears all registers to zero.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high — clears all registers' },
+      { name: 'write_en', width: 1, description: 'Write enable' },
+      { name: 'write_addr', width: A, description: 'Address to write to' },
+      { name: 'write_data', width: W, description: 'Data to write' },
+      { name: 'read_addr', width: A, description: 'Address to read from' },
+    ],
+    outputs: [
+      { name: 'read_data', width: W, description: 'Contents of the register at read_addr' },
+    ],
+    behavior: [
+      'On reset, every register becomes 0.',
+      'On each rising clock edge with write_en = 1, the register at write_addr takes write_data.',
+      'read_data is the contents of the register at read_addr, with no clock edge needed.',
+      'Write and read can use different addresses at the same time.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Reset: asynchronous, active high',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  write_en,\n' +
+    '    input  [' + (A - 1) + ':0] write_addr,\n' +
+    '    input  [' + (W - 1) + ':0] write_data,\n' +
+    '    input  [' + (A - 1) + ':0] read_addr,\n' +
+    '    output [' + (W - 1) + ':0] read_data\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] regs [0:' + (D - 1) + '];\n' +
+    '    integer i;\n' +
+    '    assign read_data = regs[read_addr];\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            for (i = 0; i < ' + D + '; i = i + 1) regs[i] <= ' + W + "'d0;\n" +
+    '        end else if (write_en) begin\n' +
+    '            regs[write_addr] <= write_data;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, write_en;\n' +
+    '    reg [' + (A - 1) + ':0] write_addr, read_addr;\n' +
+    '    reg [' + (W - 1) + ':0] write_data;\n' +
+    '    wire [' + (W - 1) + ':0] read_data;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .write_en(write_en), .write_addr(write_addr), .write_data(write_data), .read_addr(read_addr), .read_data(read_data));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; write_en = 0; write_addr = 0; write_data = 0; read_addr = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        read_addr = 0; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 0; write_data = 170; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 0; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 1; write_data = 85; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 1; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 2; write_data = 51; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 2; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 0; write_data = 0; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 0; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        read_addr = 3; #1 $display("addr=%d data=%d", read_addr, read_data);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genRam(p) {
+  const W = p.width
+  const D = p.depth
+  const A = Math.ceil(Math.log2(D))
+  const top = 'ram_nbit'
+
+  const spec = {
+    title: W + '-bit RAM (' + D + ' words)',
+    summary: 'A single-port RAM with ' + D + ' words of ' + W + ' bits. One address at a time: write when write_en is 1, read when it is 0. Reset clears all words to zero.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high — clears all words' },
+      { name: 'write_en', width: 1, description: '1 = write, 0 = read' },
+      { name: 'addr', width: A, description: 'Address to write to or read from' },
+      { name: 'write_data', width: W, description: 'Data to write' },
+    ],
+    outputs: [
+      { name: 'read_data', width: W, description: 'Contents of the word at addr' },
+    ],
+    behavior: [
+      'On reset, every word becomes 0.',
+      'On each rising clock edge with write_en = 1, the word at addr takes write_data.',
+      'read_data is the contents of the word at addr, with no clock edge needed.',
+      'Only one address is used at a time — write or read, not both.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Reset: asynchronous, active high',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  write_en,\n' +
+    '    input  [' + (A - 1) + ':0] addr,\n' +
+    '    input  [' + (W - 1) + ':0] write_data,\n' +
+    '    output [' + (W - 1) + ':0] read_data\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] mem [0:' + (D - 1) + '];\n' +
+    '    integer i;\n' +
+    '    assign read_data = mem[addr];\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            for (i = 0; i < ' + D + '; i = i + 1) mem[i] <= ' + W + "'d0;\n" +
+    '        end else if (write_en) begin\n' +
+    '            mem[addr] <= write_data;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, write_en;\n' +
+    '    reg [' + (A - 1) + ':0] addr;\n' +
+    '    reg [' + (W - 1) + ':0] write_data;\n' +
+    '    wire [' + (W - 1) + ':0] read_data;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .write_en(write_en), .addr(addr), .write_data(write_data), .read_data(read_data));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; write_en = 0; addr = 0; write_data = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        write_en = 1; addr = 0; write_data = 170; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        write_en = 1; addr = 1; write_data = 85; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        write_en = 1; addr = 0; write_data = 0; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        addr = 2; #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        write_en = 1; addr = 3; write_data = 255; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        addr = 1; #1 $display("addr=%d data=%d", addr, read_data);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genRom(p) {
+  const W = p.width
+  const D = p.depth
+  const A = Math.ceil(Math.log2(D))
+  const top = 'rom_nbit'
+
+  const spec = {
+    title: W + '-bit ROM (' + D + ' words)',
+    summary: 'A read-only memory with ' + D + ' words of ' + W + ' bits. Address i holds i times 17. There is no write and no clock — read any address and get its fixed value.',
+    inputs: [
+      { name: 'addr', width: A, description: 'Address to read from' },
+    ],
+    outputs: [
+      { name: 'data', width: W, description: 'Fixed contents at addr (addr times 17)' },
+    ],
+    behavior: [
+      'data is the fixed contents at addr: addr 0 holds 0, addr 1 holds 17, addr 2 holds 34, and so on.',
+      'There is no write port and no clock — the data appears as soon as the address changes.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational, no clock, no write',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (A - 1) + ':0] addr,\n' +
+    '    output [' + (W - 1) + ':0] data\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] rom [0:' + (D - 1) + '];\n' +
+    '    integer i;\n' +
+    '    initial begin\n' +
+    '        for (i = 0; i < ' + D + '; i = i + 1) rom[i] = i * 17;\n' +
+    '    end\n' +
+    '    assign data = rom[addr];\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (A - 1) + ':0] addr;\n' +
+    '    wire [' + (W - 1) + ':0] data;\n' +
+    '\n' +
+    '    ' + top + ' uut (.addr(addr), .data(data));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        addr = 0; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        addr = 1; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        addr = 2; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        addr = 3; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        addr = 4; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        addr = 5; #10 $display("addr=%d data=%d", addr, data);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -1999,7 +2254,10 @@ const GENERATORS = {
   alu: genAlu,
     multiplier: genMultiplier,
   divider: genDivider,
-  barrel_shifter: genBarrelShifter,     
+  barrel_shifter: genBarrelShifter,  
+  register_file: genRegisterFile,
+  ram: genRam,
+  rom: genRom,   
 }
 
 export function generateDesign(templateId, rawParams) {
