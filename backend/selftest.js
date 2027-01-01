@@ -59,6 +59,9 @@ const VARIANTS = {
    register_file: [{ width: 4 }],
   ram: [{ width: 4 }],
   rom: [{ width: 4 }],
+   uart_rx: [{ clocks_per_bit: 4 }],
+  spi_slave: [{ lsb_first: 1 }],
+  i2c_master: [{ clocks_per_half: 2 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -157,6 +160,18 @@ const MUTATIONS = {
   rom: {
     describe: 'ROM contents are wrong (times 16 instead of 17)',
     apply: (v) => v.replace('rom[i] = i * 17;', 'rom[i] = i * 16;'),
+  },
+   uart_rx: {
+    describe: 'data bits are received reversed',
+    apply: (v) => v.replace('shift[bit_index] <= rx;', 'shift[7 - bit_index] <= rx;'),
+  },
+  spi_slave: {
+    describe: 'samples MOSI on the wrong clock edge',
+    apply: (v) => v.replace('sclk == 1\'b1 && sclk_prev == 1\'b0', 'sclk == 1\'b0 && sclk_prev == 1\'b1'),
+  },
+  i2c_master: {
+    describe: 'sends a read instead of a write',
+    apply: (v) => v.replace("{addr, 1'b0}", "{addr, 1'b1}"),
   },
 }
 

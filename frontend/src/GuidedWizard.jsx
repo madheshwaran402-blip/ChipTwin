@@ -58,6 +58,9 @@ const KEYWORDS = {
    register_file: ['register', 'registers', 'file', 'store', 'memory'],
   ram: ['ram', 'memory', 'store'],
   rom: ['rom', 'lookup', 'table', 'constant', 'fixed'],
+   uart_rx: ['receive', 'receiver', 'uart', 'rx'],
+  spi_slave: ['slave', 'spi', 'miso', 'mosi'],
+  i2c_master: ['i2c', 'iic'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

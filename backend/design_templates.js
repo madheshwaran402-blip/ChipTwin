@@ -166,6 +166,24 @@ export const TEMPLATES = [
       { key: 'depth', label: 'Number of words', min: 2, max: 16, default: 4 },
     ],
   },
+   {
+    id: 'uart_rx',
+    name: 'UART Receiver',
+    description: 'Receives one byte as a serial frame: start bit, 8 data bits least-significant first, stop bit. The other half of UART TX.',
+    params: [{ key: 'clocks_per_bit', label: 'Clock cycles per serial bit', min: 2, max: 50, default: 8 }],
+  },
+  {
+    id: 'spi_slave',
+    name: 'SPI Slave',
+    description: 'Receives a byte over SPI (Mode 0) and sends a reply byte back on MISO at the same time. Selectable bit order.',
+    params: [{ key: 'lsb_first', label: 'LSB first (0 = MSB first, 1 = LSB first)', min: 0, max: 1, default: 0 }],
+  },
+  {
+    id: 'i2c_master',
+    name: 'I2C Master',
+    description: 'Writes one byte to a 7-bit I2C address: START, address + write bit, ACK, data byte, ACK, STOP.',
+    params: [{ key: 'clocks_per_half', label: 'Clock cycles per SCL half-period', min: 1, max: 50, default: 4 }],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -2233,6 +2251,597 @@ function genRom(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genUartRx(p) {
+  const CPB = p.clocks_per_bit
+  const top = 'uart_rx'
+
+  const spec = {
+    title: 'UART Receiver (' + CPB + ' clocks per bit, 8N1)',
+    summary: 'Receives one byte at a time as a serial frame: a start bit (0), eight data bits least-significant first, and a stop bit (1). It samples each bit in the middle of the bit. data_valid stays high until the next byte starts. A bad stop bit sets framing_error and does not overwrite the last good byte.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'rx', width: 1, description: 'Serial input line (idles high)' },
+    ],
+    outputs: [
+      { name: 'data_out', width: 8, description: 'Last byte received correctly' },
+      { name: 'data_valid', width: 1, description: 'High after a byte is received, until the next byte starts' },
+      { name: 'framing_error', width: 1, description: 'High when a frame ends with a bad stop bit' },
+    ],
+    behavior: [
+      'On reset, data_valid is 0 and framing_error is 0.',
+      'When rx goes low, the receiver waits half a bit, checks rx is still low, then samples 8 data bits, least-significant first, in the middle of each bit.',
+      'If the stop bit is high, data_out takes the byte, data_valid goes high and framing_error is cleared.',
+      'If the stop bit is low, framing_error goes high, data_valid goes low, and data_out keeps the last good byte.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Frame: start bit (0), 8 data bits LSB first, stop bit (1)',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  rx,\n' +
+    '    output reg [7:0] data_out,\n' +
+    '    output reg data_valid,\n' +
+    '    output reg framing_error\n' +
+    ');\n' +
+    '    parameter CLKS_PER_BIT = ' + CPB + ';\n' +
+    '\n' +
+    '    parameter S_IDLE  = 2\'d0;\n' +
+    '    parameter S_START = 2\'d1;\n' +
+    '    parameter S_DATA  = 2\'d2;\n' +
+    '    parameter S_STOP  = 2\'d3;\n' +
+    '\n' +
+    '    reg [1:0] state;\n' +
+    '    reg [15:0] clk_count;\n' +
+    '    reg [2:0] bit_index;\n' +
+    '    reg [7:0] shift;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            state <= S_IDLE;\n' +
+    '            data_out <= 8\'d0;\n' +
+    '            data_valid <= 1\'b0;\n' +
+    '            framing_error <= 1\'b0;\n' +
+    '            clk_count <= 16\'d0;\n' +
+    '            bit_index <= 3\'d0;\n' +
+    '            shift <= 8\'d0;\n' +
+    '        end else begin\n' +
+    '            case (state)\n' +
+    '                S_IDLE: begin\n' +
+    '                    if (rx == 1\'b0) begin\n' +
+    '                        state <= S_START;\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        bit_index <= 3\'d0;\n' +
+    '                        data_valid <= 1\'b0;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_START: begin\n' +
+    '                    if (clk_count == CLKS_PER_BIT / 2 - 1) begin\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        if (rx == 1\'b0) state <= S_DATA;\n' +
+    '                        else state <= S_IDLE;\n' +
+    '                    end else begin\n' +
+    '                        clk_count <= clk_count + 1\'b1;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_DATA: begin\n' +
+    '                    if (clk_count == CLKS_PER_BIT - 1) begin\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        shift[bit_index] <= rx;\n' +
+    '                        if (bit_index == 3\'d7) state <= S_STOP;\n' +
+    '                        else bit_index <= bit_index + 1\'b1;\n' +
+    '                    end else begin\n' +
+    '                        clk_count <= clk_count + 1\'b1;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_STOP: begin\n' +
+    '                    if (clk_count == CLKS_PER_BIT - 1) begin\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        if (rx == 1\'b1) begin\n' +
+    '                            data_out <= shift;\n' +
+    '                            data_valid <= 1\'b1;\n' +
+    '                            framing_error <= 1\'b0;\n' +
+    '                        end else begin\n' +
+    '                            framing_error <= 1\'b1;\n' +
+    '                            data_valid <= 1\'b0;\n' +
+    '                        end\n' +
+    '                        state <= S_IDLE;\n' +
+    '                    end else begin\n' +
+    '                        clk_count <= clk_count + 1\'b1;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                default: state <= S_IDLE;\n' +
+    '            endcase\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, rx;\n' +
+    '    wire [7:0] data_out;\n' +
+    '    wire data_valid, framing_error;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .rx(rx), .data_out(data_out), .data_valid(data_valid), .framing_error(framing_error));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    task send_byte;\n' +
+    '        input [7:0] value;\n' +
+    '        begin\n' +
+    '            @(negedge clk); rx = 1\'b0;\n' +
+    '            repeat (' + CPB + ') @(posedge clk);\n' +
+    '            for (i = 0; i < 8; i = i + 1) begin\n' +
+    '                @(negedge clk); rx = value[i];\n' +
+    '                repeat (' + CPB + ') @(posedge clk);\n' +
+    '            end\n' +
+    '            @(negedge clk); rx = 1\'b1;\n' +
+    '            repeat (' + CPB + ') @(posedge clk);\n' +
+    '            wait (data_valid == 1\'b1);\n' +
+    '            #1 $display("received byte %d valid=%d error=%d", data_out, data_valid, framing_error);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task send_bad_byte;\n' +
+    '        input [7:0] value;\n' +
+    '        begin\n' +
+    '            @(negedge clk); rx = 1\'b0;\n' +
+    '            repeat (' + CPB + ') @(posedge clk);\n' +
+    '            for (i = 0; i < 8; i = i + 1) begin\n' +
+    '                @(negedge clk); rx = value[i];\n' +
+    '                repeat (' + CPB + ') @(posedge clk);\n' +
+    '            end\n' +
+    '            @(negedge clk); rx = 1\'b0;\n' +
+    '            repeat (' + CPB + ') @(posedge clk);\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            $display("received byte %d valid=%d error=%d", data_out, data_valid, framing_error);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; rx = 1;\n' +
+    '        #12 reset = 0;\n' +
+    '        send_byte(150);\n' +
+    '        send_byte(45);\n' +
+    '        send_bad_byte(150);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    '    initial begin\n' +
+    '        #100000 $display("TIMEOUT"); $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genSpiSlave(p) {
+  const LSB = p.lsb_first ? 1 : 0
+  const top = 'spi_slave'
+  const idx = LSB ? 'i' : '7 - i'
+
+  const spec = {
+    title: 'SPI Slave (Mode 0, 8 bits, ' + (LSB ? 'LSB first' : 'MSB first') + ')',
+    summary: 'A SPI slave. While chip select is low it samples MOSI on the rising edge of SCLK and sends the reply byte on MISO, changing MISO on the falling edge of SCLK. After 8 bits data_out holds the received byte and data_valid goes high. The slave watches SCLK with the system clock, so the system clock must run faster than SCLK.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'System clock (must be faster than SCLK)' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'sclk', width: 1, description: 'Serial clock from the master (idles low)' },
+      { name: 'mosi', width: 1, description: 'Data from the master' },
+      { name: 'cs_n', width: 1, description: 'Chip select, active low' },
+      { name: 'data_in', width: 8, description: 'Reply byte to send on MISO (loaded when chip select goes low)' },
+    ],
+    outputs: [
+      { name: 'miso', width: 1, description: 'Data to the master' },
+      { name: 'data_out', width: 8, description: 'Byte received on MOSI' },
+      { name: 'data_valid', width: 1, description: 'High after a full byte is received, until the next byte starts' },
+    ],
+    behavior: [
+      'On reset, miso is 0, data_out is 0 and data_valid is 0.',
+      'When chip select goes low, the reply byte is loaded and miso shows its first bit.',
+      'MOSI is sampled on each rising edge of SCLK; MISO changes to the next reply bit on each falling edge.',
+      'After the 8th bit, data_out holds the received byte and data_valid goes high.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'SPI Mode 0: CPOL=0, CPHA=0',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  sclk,\n' +
+    '    input  mosi,\n' +
+    '    input  cs_n,\n' +
+    '    input  [7:0] data_in,\n' +
+    '    output reg miso,\n' +
+    '    output reg [7:0] data_out,\n' +
+    '    output reg data_valid\n' +
+    ');\n' +
+    '    parameter LSB_FIRST = ' + LSB + ';\n' +
+    '\n' +
+    '    reg sclk_prev, cs_prev;\n' +
+    '    reg [3:0] bit_count;\n' +
+    '    reg [7:0] shift_in, shift_out;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            sclk_prev <= 1\'b0;\n' +
+    '            cs_prev <= 1\'b1;\n' +
+    '            bit_count <= 4\'d0;\n' +
+    '            shift_in <= 8\'d0;\n' +
+    '            shift_out <= 8\'d0;\n' +
+    '            miso <= 1\'b0;\n' +
+    '            data_out <= 8\'d0;\n' +
+    '            data_valid <= 1\'b0;\n' +
+    '        end else begin\n' +
+    '            sclk_prev <= sclk;\n' +
+    '            cs_prev <= cs_n;\n' +
+    '            if (cs_n == 1\'b0 && cs_prev == 1\'b1) begin\n' +
+    '                shift_out <= data_in;\n' +
+    '                miso <= LSB_FIRST ? data_in[0] : data_in[7];\n' +
+    '                bit_count <= 4\'d0;\n' +
+    '                data_valid <= 1\'b0;\n' +
+    '                shift_in <= 8\'d0;\n' +
+    '            end else if (cs_n == 1\'b0 && sclk == 1\'b1 && sclk_prev == 1\'b0) begin\n' +
+    '                if (LSB_FIRST) shift_in <= {mosi, shift_in[7:1]};\n' +
+    '                else shift_in <= {shift_in[6:0], mosi};\n' +
+    '                if (bit_count == 4\'d7) begin\n' +
+    '                    if (LSB_FIRST) data_out <= {mosi, shift_in[7:1]};\n' +
+    '                    else data_out <= {shift_in[6:0], mosi};\n' +
+    '                    data_valid <= 1\'b1;\n' +
+    '                    bit_count <= 4\'d0;\n' +
+    '                end else begin\n' +
+    '                    bit_count <= bit_count + 1\'b1;\n' +
+    '                end\n' +
+    '            end else if (cs_n == 1\'b0 && sclk == 1\'b0 && sclk_prev == 1\'b1) begin\n' +
+    '                if (LSB_FIRST) begin\n' +
+    '                    miso <= shift_out[1];\n' +
+    '                    shift_out <= {1\'b0, shift_out[7:1]};\n' +
+    '                end else begin\n' +
+    '                    miso <= shift_out[6];\n' +
+    '                    shift_out <= {shift_out[6:0], 1\'b0};\n' +
+    '                end\n' +
+    '            end\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, sclk, mosi, cs_n;\n' +
+    '    reg [7:0] data_in;\n' +
+    '    wire miso;\n' +
+    '    wire [7:0] data_out;\n' +
+    '    wire data_valid;\n' +
+    '    reg [7:0] miso_rx;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .sclk(sclk), .mosi(mosi), .cs_n(cs_n), .data_in(data_in), .miso(miso), .data_out(data_out), .data_valid(data_valid));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    task send_byte;\n' +
+    '        input [7:0] value;\n' +
+    '        input [7:0] reply;\n' +
+    '        begin\n' +
+    '            data_in = reply;\n' +
+    '            miso_rx = 0;\n' +
+    '            @(negedge clk); cs_n = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            for (i = 0; i < 8; i = i + 1) begin\n' +
+    '                @(negedge clk); mosi = value[' + idx + ']; sclk = 0; miso_rx[' + idx + '] = miso;\n' +
+    '                repeat (2) @(posedge clk);\n' +
+    '                @(negedge clk); sclk = 1;\n' +
+    '                repeat (4) @(posedge clk);\n' +
+    '            end\n' +
+    '            @(negedge clk); cs_n = 1; sclk = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            $display("received byte %d valid=%d miso=%d", data_out, data_valid, miso_rx);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; sclk = 0; mosi = 0; cs_n = 1; data_in = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        send_byte(150, 90);\n' +
+    '        send_byte(45, 195);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    '    initial begin\n' +
+    '        #100000 $display("TIMEOUT"); $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genI2cMaster(p) {
+  const CPH = p.clocks_per_half
+  const top = 'i2c_master'
+
+  const spec = {
+    title: 'I2C Master (' + CPH + ' clocks per SCL half-period)',
+    summary: 'An I2C master that writes one byte to a 7-bit address: START, address plus write bit, ACK, data byte, ACK, STOP. busy is high during the transfer, done goes high when it finishes, ack_error goes high when the slave does not acknowledge. SDA is split into two ports because ChipTwin checks ports against the spec: sda is the open-drain drive (0 pulls the line low, 1 releases it) and sda_in is the line level read back. In a real chip they join into one SDA pin through a pullup.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'start', width: 1, description: 'Pulse high for one clock to start a transfer' },
+      { name: 'addr', width: 7, description: '7-bit slave address' },
+      { name: 'data', width: 8, description: 'Byte to write' },
+      { name: 'sda_in', width: 1, description: 'SDA line level, read back (wired to the SDA line through a pullup)' },
+    ],
+    outputs: [
+      { name: 'scl', width: 1, description: 'Serial clock, driven by the master (idles high)' },
+      { name: 'sda', width: 1, description: 'SDA open-drain drive: 0 pulls the line low, 1 releases it' },
+      { name: 'busy', width: 1, description: 'High while a transfer is running' },
+      { name: 'done', width: 1, description: 'High when a transfer finishes, until the next one starts' },
+      { name: 'ack_error', width: 1, description: 'High when the slave did not acknowledge' },
+    ],
+    behavior: [
+      'On reset, SCL and SDA are released (high), busy is 0, done is 0 and ack_error is 0.',
+      'When start is seen, SDA falls while SCL is high (START), then the address byte (7 address bits plus a 0 write bit) is sent, most-significant first, changing SDA while SCL is low.',
+      'After each byte the master releases SDA and reads the ACK on sda_in while SCL is high: low means the slave acknowledged.',
+      'If the address is not acknowledged, ack_error goes high and the transfer stops. If the data byte is acknowledged, the master sends STOP (SDA rises while SCL is high), done goes high and busy goes low.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Write transfer: START, address + write bit, ACK, data byte, ACK, STOP',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  start,\n' +
+    '    input  [6:0] addr,\n' +
+    '    input  [7:0] data,\n' +
+    '    output reg scl,\n' +
+    '    output reg sda,\n' +
+    '    input  sda_in,\n' +
+    '    output reg busy,\n' +
+    '    output reg done,\n' +
+    '    output reg ack_error\n' +
+    ');\n' +
+    '    parameter CLKS_PER_HALF = ' + CPH + ';\n' +
+    '\n' +
+    '    parameter S_IDLE  = 3\'d0;\n' +
+    '    parameter S_START = 3\'d1;\n' +
+    '    parameter S_SEND  = 3\'d2;\n' +
+    '    parameter S_ACK   = 3\'d3;\n' +
+    '    parameter S_STOP  = 3\'d4;\n' +
+    '\n' +
+    '    reg [2:0] state;\n' +
+    '    reg [15:0] clk_count;\n' +
+    '    reg phase;\n' +
+    '    reg [3:0] bit_index;\n' +
+    '    reg byte_sel;\n' +
+    '    reg [7:0] shift;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            state <= S_IDLE;\n' +
+    '            scl <= 1\'b1;\n' +
+    '            sda <= 1\'b1;\n' +
+    '            busy <= 1\'b0;\n' +
+    '            done <= 1\'b0;\n' +
+    '            ack_error <= 1\'b0;\n' +
+    '            clk_count <= 16\'d0;\n' +
+    '            phase <= 1\'b0;\n' +
+    '            bit_index <= 4\'d0;\n' +
+    '            byte_sel <= 1\'b0;\n' +
+    '            shift <= 8\'d0;\n' +
+    '        end else begin\n' +
+    '            case (state)\n' +
+    '                S_IDLE: begin\n' +
+    '                    scl <= 1\'b1;\n' +
+    '                    sda <= 1\'b1;\n' +
+    '                    busy <= 1\'b0;\n' +
+    '                    if (start) begin\n' +
+    '                        shift <= {addr, 1\'b0};\n' +
+    '                        byte_sel <= 1\'b0;\n' +
+    '                        bit_index <= 4\'d0;\n' +
+    '                        busy <= 1\'b1;\n' +
+    '                        done <= 1\'b0;\n' +
+    '                        ack_error <= 1\'b0;\n' +
+    '                        scl <= 1\'b1;\n' +
+    '                        sda <= 1\'b0;\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        state <= S_START;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_START: begin\n' +
+    '                    scl <= 1\'b1;\n' +
+    '                    sda <= 1\'b0;\n' +
+    '                    if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                        clk_count <= 16\'d0;\n' +
+    '                        scl <= 1\'b0;\n' +
+    '                        sda <= shift[7];\n' +
+    '                        phase <= 1\'b0;\n' +
+    '                        state <= S_SEND;\n' +
+    '                    end else begin\n' +
+    '                        clk_count <= clk_count + 1\'b1;\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_SEND: begin\n' +
+    '                    if (phase == 1\'b0) begin\n' +
+    '                        scl <= 1\'b0;\n' +
+    '                        sda <= shift[7];\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            phase <= 1\'b1;\n' +
+    '                            scl <= 1\'b1;\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end else begin\n' +
+    '                        scl <= 1\'b1;\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            phase <= 1\'b0;\n' +
+    '                            scl <= 1\'b0;\n' +
+    '                            shift <= {shift[6:0], 1\'b0};\n' +
+    '                            if (bit_index == 4\'d7) begin\n' +
+    '                                bit_index <= 4\'d0;\n' +
+    '                                state <= S_ACK;\n' +
+    '                            end else begin\n' +
+    '                                bit_index <= bit_index + 1\'b1;\n' +
+    '                            end\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_ACK: begin\n' +
+    '                    if (phase == 1\'b0) begin\n' +
+    '                        scl <= 1\'b0;\n' +
+    '                        sda <= 1\'b1;\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            phase <= 1\'b1;\n' +
+    '                            scl <= 1\'b1;\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end else begin\n' +
+    '                        scl <= 1\'b1;\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            phase <= 1\'b0;\n' +
+    '                            scl <= 1\'b0;\n' +
+    '                            if (sda_in == 1\'b0) begin\n' +
+    '                                if (byte_sel == 1\'b0) begin\n' +
+    '                                    byte_sel <= 1\'b1;\n' +
+    '                                    shift <= data;\n' +
+    '                                    bit_index <= 4\'d0;\n' +
+    '                                    state <= S_SEND;\n' +
+    '                                end else begin\n' +
+    '                                    state <= S_STOP;\n' +
+    '                                end\n' +
+    '                            end else begin\n' +
+    '                                ack_error <= 1\'b1;\n' +
+    '                                state <= S_STOP;\n' +
+    '                            end\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                S_STOP: begin\n' +
+    '                    if (phase == 1\'b0) begin\n' +
+    '                        scl <= 1\'b0;\n' +
+    '                        sda <= 1\'b0;\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            phase <= 1\'b1;\n' +
+    '                            scl <= 1\'b1;\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end else begin\n' +
+    '                        scl <= 1\'b1;\n' +
+    '                        sda <= 1\'b1;\n' +
+    '                        if (clk_count == CLKS_PER_HALF - 1) begin\n' +
+    '                            clk_count <= 16\'d0;\n' +
+    '                            done <= 1\'b1;\n' +
+    '                            busy <= 1\'b0;\n' +
+    '                            state <= S_IDLE;\n' +
+    '                        end else begin\n' +
+    '                            clk_count <= clk_count + 1\'b1;\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                end\n' +
+    '                default: state <= S_IDLE;\n' +
+    '            endcase\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, start;\n' +
+    '    reg [6:0] addr;\n' +
+    '    reg [7:0] data;\n' +
+    '    wire scl, sda_drv;\n' +
+    '    wire busy, done, ack_error;\n' +
+    '    wire sda_line;\n' +
+    '    reg tb_ack, tb_ack_enable;\n' +
+    '    integer scl_rises;\n' +
+    '    reg [7:0] addr_rx, data_rx;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .start(start), .addr(addr), .data(data), .scl(scl), .sda(sda_drv), .sda_in(sda_line), .busy(busy), .done(done), .ack_error(ack_error));\n' +
+    '\n' +
+    '    assign sda_line = sda_drv ? 1\'bz : 1\'b0;\n' +
+    '    assign sda_line = tb_ack ? 1\'b0 : 1\'bz;\n' +
+    '    pullup(sda_line);\n' +
+    '\n' +
+    '    always @(posedge scl) begin\n' +
+    '        scl_rises = scl_rises + 1;\n' +
+    '        if (scl_rises >= 1 && scl_rises <= 8) addr_rx = {addr_rx[6:0], sda_line};\n' +
+    '        if (scl_rises >= 10 && scl_rises <= 17) data_rx = {data_rx[6:0], sda_line};\n' +
+    '    end\n' +
+    '    always @(negedge scl) begin\n' +
+    '        if (tb_ack_enable && (scl_rises == 8 || scl_rises == 17)) tb_ack = 1;\n' +
+    '        else tb_ack = 0;\n' +
+    '    end\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    task run_txn;\n' +
+    '        input [6:0] a;\n' +
+    '        input [7:0] d;\n' +
+    '        begin\n' +
+    '            scl_rises = 0; addr_rx = 0; data_rx = 0;\n' +
+    '            addr = a; data = d;\n' +
+    '            @(posedge clk); #1; start = 1;\n' +
+    '            @(posedge clk); #1; start = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            wait (done == 1\'b1);\n' +
+    '            #1 $display("addr_byte=%d data=%d ack_error=%d", addr_rx, data_rx, ack_error);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task run_nack_txn;\n' +
+    '        input [6:0] a;\n' +
+    '        input [7:0] d;\n' +
+    '        begin\n' +
+    '            scl_rises = 0; addr_rx = 0; data_rx = 0;\n' +
+    '            addr = a; data = d;\n' +
+    '            @(posedge clk); #1; start = 1;\n' +
+    '            @(posedge clk); #1; start = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            wait (done == 1\'b1);\n' +
+    '            #1 $display("nack addr_byte=%d ack_error=%d", addr_rx, ack_error);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; start = 0; addr = 0; data = 0; tb_ack = 0; tb_ack_enable = 1; scl_rises = 0; addr_rx = 0; data_rx = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        run_txn(80, 165);\n' +
+    '        run_txn(40, 60);\n' +
+    '        tb_ack_enable = 0;\n' +
+    '        run_nack_txn(80, 165);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    '    initial begin\n' +
+    '        #200000 $display("TIMEOUT"); $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -2257,7 +2866,10 @@ const GENERATORS = {
   barrel_shifter: genBarrelShifter,  
   register_file: genRegisterFile,
   ram: genRam,
-  rom: genRom,   
+  rom: genRom, 
+  uart_rx: genUartRx,
+  spi_slave: genSpiSlave,
+  i2c_master: genI2cMaster,  
 }
 
 export function generateDesign(templateId, rawParams) {

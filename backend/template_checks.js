@@ -557,6 +557,58 @@ const CHECKS = {
     })
     return problems
   },
+  uart_rx(lines, p) {
+    const rows = matches(lines, /^received byte\s+(\d+)\s+valid=([01])\s+error=([01])$/)
+    if (rows.length !== 3) return [`expected 3 result lines, got ${rows.length}`]
+    const problems = []
+    const expected = [
+      [150, '1', '0'],
+      [45, '1', '0'],
+      [45, '0', '1'],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`line ${i + 1}: byte should be ${expected[i][0]} but was ${m[1]}`)
+      if (m[2] !== expected[i][1]) problems.push(`line ${i + 1}: valid should be ${expected[i][1]} but was ${m[2]}`)
+      if (m[3] !== expected[i][2]) problems.push(`line ${i + 1}: error should be ${expected[i][2]} but was ${m[3]}`)
+    })
+    return problems
+  },
+
+  spi_slave(lines, p) {
+    const rows = matches(lines, /^received byte\s+(\d+)\s+valid=([01])\s+miso=\s*(\d+)$/)
+    if (rows.length !== 2) return [`expected 2 result lines, got ${rows.length}`]
+    const problems = []
+    const expected = [
+      [150, '1', 90],
+      [45, '1', 195],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`line ${i + 1}: byte should be ${expected[i][0]} but was ${m[1]}`)
+      if (m[2] !== expected[i][1]) problems.push(`line ${i + 1}: valid should be ${expected[i][1]} but was ${m[2]}`)
+      if (parseInt(m[3], 10) !== expected[i][2]) problems.push(`line ${i + 1}: miso should be ${expected[i][2]} but was ${m[3]}`)
+    })
+    return problems
+  },
+
+  i2c_master(lines, p) {
+    const rows = matches(lines, /^addr_byte=\s*(\d+)\s+data=\s*(\d+)\s+ack_error=([01])$/)
+    const nack = matches(lines, /^nack addr_byte=\s*(\d+)\s+ack_error=([01])$/)
+    if (rows.length !== 2) return [`expected 2 transfer lines, got ${rows.length}`]
+    if (nack.length !== 1) return [`expected 1 nack line, got ${nack.length}`]
+    const problems = []
+    const expected = [
+      [160, 165, '0'],
+      [80, 60, '0'],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`transfer ${i + 1}: addr_byte should be ${expected[i][0]} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== expected[i][1]) problems.push(`transfer ${i + 1}: data should be ${expected[i][1]} but was ${m[2]}`)
+      if (m[3] !== expected[i][2]) problems.push(`transfer ${i + 1}: ack_error should be ${expected[i][2]} but was ${m[3]}`)
+    })
+    if (parseInt(nack[0][1], 10) !== 160) problems.push(`nack transfer: addr_byte should be 160 but was ${nack[0][1]}`)
+    if (nack[0][2] !== '1') problems.push(`nack transfer: ack_error should be 1 but was ${nack[0][2]}`)
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {
