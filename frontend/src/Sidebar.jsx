@@ -91,6 +91,13 @@ function Sidebar() {
       </button>
 
       <button
+  onClick={() => navigate('/guided')}
+  className="bg-purple-600 hover:bg-purple-700 text-white py-2 px-4 rounded mb-3 text-sm"
+>
+  Guided idea-to-chip
+</button>
+
+      <button
         onClick={() => setShowForm(true)}
         className="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded mb-3"
       >

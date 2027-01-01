@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0
+
+- **Guided idea-to-chip wizard** (`/guided`): type an idea in plain words, ChipTwin maps it to the templates and presets it already has, and guides you through 5 stages to a working project
+- **Fail-fast, stage by stage**: Stage 1 rejects an idea with no matching block; Stage 2 rejects an out-of-range parameter and a wrong-width connection at the connection stage; Stage 3 checks the spec (inputs, outputs, behaviour, top module); Stage 4 creates the project and runs a smoke-test simulation — a later stage never runs until the earlier one passes
+- **Honest limit**: the wizard maps words to existing blocks — it cannot invent a new chip type from words alone, and it says so at Stage 1
+- `npm test` 75/75 (no backend change)
+
 ## 2.3.3
 
 - **28 test cases, all passing**: `docs/TEST-LOG-DAY89.md` — core flow (12), Virtual System MVP (8), temperature demo (5), robustness (3), each with a log file or screenshot in `docs/test-logs/`

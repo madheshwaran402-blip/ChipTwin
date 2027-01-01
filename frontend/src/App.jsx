@@ -8,6 +8,7 @@ import SystemBuilder from './SystemBuilder'
 import SystemCheck from './SystemCheck'
 import Showcase from './Showcase'
 import ErrorBoundary from './ErrorBoundary'
+import GuidedWizard from './GuidedWizard'
 
 function App() {
   return (
@@ -23,6 +24,7 @@ function App() {
             <Route path="/design" element={<DesignStudio />} />
             <Route path="/system-builder" element={<SystemBuilder />} />
             <Route path="/system" element={<SystemCheck />} />
+            <Route path="/guided" element={<GuidedWizard />} />
           </Routes>
         </div>
       </BrowserRouter>

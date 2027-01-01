@@ -4,7 +4,7 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 89 — backend 2.3.3, `npm test` 75/75 passed, 28/28 manual tests passing.**
+**Current state: Day 90 — backend 2.4.0, `npm test` 75/75 passed, 28/28 manual tests passing.**
 
 ## Showcase
 
@@ -29,6 +29,10 @@ Threshold Alarm (`threshold_alarm`, 8-bit, threshold 40) on the GPIO Board — s
 ## 28 test cases (Day 89)
 
 `docs/TEST-LOG-DAY89.md` — 28 tests, all passing, logs in `docs/test-logs/`: core flow (12), Virtual System MVP (8), temperature demo (5), robustness (3). Two corrections recorded in the log: 40°C is OFF (alarm is sensor > 40), and synthesis runs with `-noabc`.
+
+## Guided idea-to-chip wizard (Day 90)
+
+Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and presets it already has and guides you through 5 stages — Idea, Blocks & parameters, Specification, RTL & smoke test, Done — checking each stage before the next unlocks. A wrong parameter or a wrong-width connection is rejected at its own stage, not at the end. If no block matches the idea, the wizard says so at Stage 1. It cannot invent a new chip type from words alone.
 
 ## What it does
 
@@ -140,7 +144,7 @@ cd backend
 npm test
 ```
 
-**Day 89 result: 75/75 checks passed, plus 28/28 manual tests passing.**
+**Day 90 result: 75/75 checks passed, plus 28/28 manual tests passing.**
 
 ```
 cd backend
