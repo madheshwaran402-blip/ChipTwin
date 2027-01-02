@@ -125,4 +125,93 @@ export const PRESETS = [
       { inputs: { sensor: '100', spi_data: '165' }, expected: { busy: '1', cs_n: '0' } },
     ],
   },
+   {
+    id: 'alu_display',
+    label: 'ALU calculator with 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'alu', params: { width: 4 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.result', to: 'b2.digit' }],
+    pin_names: { b1_a: 'a', b1_b: 'b', b1_op: 'op', b1_carry: 'carry', b1_zero: 'zero', b2_seg: 'display' },
+    settle_cycles: 3,
+    // The ALU is combinational, the display is registered (lags one clock), so after 3 clocks the display shows the result
+    vectors: [
+      { inputs: { a: '5', b: '3', op: '0' }, expected: { display: '0b1111111', carry: '0', zero: '0' } },
+      { inputs: { a: '7', b: '2', op: '1' }, expected: { display: '0b1101101', carry: '0', zero: '0' } },
+      { inputs: { a: '6', b: '3', op: '2' }, expected: { display: '0b1011011', carry: '0', zero: '0' } },
+      { inputs: { a: '5', b: '5', op: '1' }, expected: { display: '0b0111111', carry: '0', zero: '1' } },
+    ],
+  },
+   {
+    id: 'mux_display',
+    label: 'Mux selects one of three inputs to display',
+    blocks: [
+      { id: 'b1', template: 'mux', params: { width: 4, num_inputs: 3 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.out', to: 'b2.digit' }],
+    pin_names: { b1_in0: 'in0', b1_in1: 'in1', b1_in2: 'in2', b1_sel: 'sel', b2_seg: 'display' },
+    settle_cycles: 3,
+    // 3 inputs, not 4: a 4-bit mux with 4 inputs is rejected by generateDesign, because the mux's own test values (5, 10, 15, 20) only fit up to 15 in 4 bits. sel=3 is out of range for a 3-input mux (3 is not a power of two), so it gives 0.
+    vectors: [
+      { inputs: { in0: '3', in1: '7', in2: '1', sel: '0' }, expected: { display: '0b1001111' } },
+      { inputs: { sel: '1' }, expected: { display: '0b0000111' } },
+      { inputs: { sel: '2' }, expected: { display: '0b0000110' } },
+      { inputs: { sel: '3' }, expected: { display: '0b0111111' } },
+    ],
+  },
+  {
+    id: 'decoder_display',
+    label: 'Decoder output shown on a 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'decoder', params: { addr_width: 2 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.out', to: 'b2.digit' }],
+    pin_names: { b1_addr: 'addr', b1_enable: 'enable', b2_seg: 'display' },
+    settle_cycles: 3,
+    // addr picks the one-hot bit (1, 2, 4, 8); enable low blanks the display to 0
+    vectors: [
+      { inputs: { addr: '0', enable: '1' }, expected: { display: '0b0000110' } },
+      { inputs: { addr: '1', enable: '1' }, expected: { display: '0b1011011' } },
+      { inputs: { addr: '2', enable: '1' }, expected: { display: '0b1100110' } },
+      { inputs: { addr: '3', enable: '1' }, expected: { display: '0b1111111' } },
+      { inputs: { addr: '1', enable: '0' }, expected: { display: '0b0111111' } },
+    ],
+  },
+  {
+    id: 'register_display',
+    label: 'Register file with a 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'register_file', params: { width: 4, depth: 4 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.read_data', to: 'b2.digit' }],
+    pin_names: { b1_write_en: 'write_en', b1_write_addr: 'write_addr', b1_write_data: 'write_data', b1_read_addr: 'read_addr', b2_seg: 'display' },
+    settle_cycles: 3,
+    // Write a value, then read it back on the display; the write lands on the first clock, the display catches up one clock later
+    vectors: [
+      { inputs: { write_en: '1', write_addr: '0', write_data: '5', read_addr: '0' }, expected: { display: '0b1101101' } },
+      { inputs: { write_en: '1', write_addr: '1', write_data: '9', read_addr: '1' }, expected: { display: '0b1101111' } },
+      { inputs: { write_en: '0', read_addr: '0' }, expected: { display: '0b1101101' } },
+    ],
+  },
+  {
+    id: 'divider_check',
+    label: 'Division calculator',
+    blocks: [
+      { id: 'b1', template: 'divider', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_a: 'a', b1_b: 'b', b1_quotient: 'quotient', b1_remainder: 'remainder', b1_div_by_zero: 'div_by_zero' },
+    settle_cycles: 3,
+    // Purely combinational — the quotient, remainder and divide-by-zero flag follow the inputs at once
+    vectors: [
+      { inputs: { a: '20', b: '4' }, expected: { quotient: '5', remainder: '0', div_by_zero: '0' } },
+      { inputs: { a: '20', b: '3' }, expected: { quotient: '6', remainder: '2', div_by_zero: '0' } },
+      { inputs: { a: '7', b: '0' }, expected: { quotient: '0', remainder: '0', div_by_zero: '1' } },
+      { inputs: { a: '255', b: '16' }, expected: { quotient: '15', remainder: '15', div_by_zero: '0' } },
+    ],
+  },
 ]

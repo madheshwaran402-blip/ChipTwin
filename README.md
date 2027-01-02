@@ -4,7 +4,7 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 90 — backend 2.4.0, `npm test` 75/75 passed, 28/28 manual tests passing.**
+**Current state: Day 101 — backend 2.5.1, `npm test` 165/165 passed, 28/28 manual tests passing, 12 presets.**
 
 ## Showcase
 
@@ -39,7 +39,7 @@ Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and 
 **Design**
 
 - **Design Studio**: pick a template, set its parameters, review the generated specification, then review and edit the generated Verilog and testbench before a project is created. Each step waits for your confirmation.
-- **14 templates** (Day 85):
+- **44 templates** (Day 100 — the template library is complete):
   1. Counter — `counter_nbit`
   2. Sensor Threshold Alarm — `threshold_alarm`
   3. PWM Generator — `pwm_generator`
@@ -54,8 +54,38 @@ Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and 
   12. Comparator — `comparator`
   13. FIFO Buffer — `fifo_buffer`
   14. SPI Master — `spi_master`
+  15. Adder — `adder_nbit`
+  16. Subtractor — `subtractor_nbit`
+  17. ALU 8-bit — `alu_nbit` (add, subtract, AND, OR, XOR, NOT, shift left, shift right, with carry and zero flags)
+  18. Multiplier — `multiplier_nbit`
+  19. Divider — `divider_nbit` (quotient, remainder, divide-by-zero flag)
+  20. Barrel Shifter — `barrel_shifter`
+  21. Register File — `register_file`
+  22. RAM — `ram_nbit`
+  23. ROM — `rom_nbit` (address i holds i × 17)
+  24. UART Receiver — `uart_rx`
+  25. SPI Slave — `spi_slave` (MSB-first / LSB-first)
+  26. I2C Master — `i2c_master`
+  27. I2C Slave — `i2c_slave` (address 80)
+  28. Timer — `timer_nbit`
+  29. Watchdog — `watchdog`
+  30. Mux — `mux_nbit`
+  31. Demux — `demux_nbit`
+  32. Decoder — `decoder_nbit`
+  33. Encoder — `encoder_nbit` (one-hot in, binary address out, valid only when exactly one bit is high)
+  34. Priority Encoder — `priority_encoder` (highest set bit wins)
+  35. Parity Generator — `parity_nbit` (odd / even check bit)
+  36. Stack (LIFO) — `stack_nbit` (push / pop, full and empty flags, level count)
+  37. Dual-Port RAM — `dual_port_ram` (separate read and write ports)
+  38. CRC Generator — `crc_nbit` (check value for the data)
+  39. Frequency Divider — `freq_divider` (slower square-wave clock, 50% duty cycle)
+  40. Pulse Generator — `pulse_generator` (one-shot pulse of a set length)
+  41. Digital Clock — `digital_clock` (24-hour clock: hours, minutes, seconds)
+  42. PWM with Dead-Time — `pwm_deadtime` (complementary outputs, never on at the same time)
+  43. Seven-Seg Multiplexing — `seven_seg_mux` (N digits on one set of segments)
+  44. LED Driver — `led_driver` (chasing running light)
 - **System Builder**: combine template blocks or your own projects into one system, wire outputs to inputs, rename pins, see a block diagram, and create a project from it. Custom blocks use a snapshot of a project's Verilog. Systems can also be used as blocks.
-- **System presets**: counter with display, alarm with UART, button counter with display, slow counter with display, comparator, FIFO queue, and alarm with SPI — each with known-good test vectors.
+- **System presets**: counter with display, alarm with UART, button counter with display, slow counter with display, comparator, FIFO queue, alarm with SPI, ALU calculator with display, mux display, decoder display, register file display, and division calculator — 12 in total, each with known-good test vectors.
 
 **Verify and implement**
 
@@ -92,6 +122,11 @@ Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and 
 - Comparator: equal, greater and less
 - FIFO queue: write three, read three
 - Sensor alarm sends a byte over SPI
+- ALU calculator with 7-segment display
+- Mux selects one of four inputs to display
+- Decoder output shown on a 7-segment display
+- Register file with a 7-segment display
+- Division calculator
 
 Each preset carries test vectors that are known to pass, and `npm test` runs every preset.
 
@@ -144,7 +179,7 @@ cd backend
 npm test
 ```
 
-**Day 90 result: 75/75 checks passed, plus 28/28 manual tests passing.**
+**Day 101 result: 165/165 checks passed, plus 28/28 manual tests passing. The template library is complete — 44 templates — and the presets library has begun: 12 presets.**
 
 ```
 cd backend
