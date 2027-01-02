@@ -305,4 +305,98 @@ export const PRESETS = [
       { inputs: { data_in: '255' }, expected: { odd: '0', even: '1' } },
     ],
   },
+   {
+    id: 'priority_encoder_check',
+    label: 'Priority encoder',
+    blocks: [
+      { id: 'b1', template: 'priority_encoder', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_addr: 'addr', b1_valid: 'valid' },
+    settle_cycles: 3,
+    // Highest set bit wins — when several bits are high, the address is the highest one.
+    // When valid is 0 the address is not checked (it has no meaning there).
+    vectors: [
+      { inputs: { data_in: '3' }, expected: { addr: '1', valid: '1' } },
+      { inputs: { data_in: '129' }, expected: { addr: '7', valid: '1' } },
+      { inputs: { data_in: '64' }, expected: { addr: '6', valid: '1' } },
+      { inputs: { data_in: '0' }, expected: { valid: '0' } },
+      { inputs: { data_in: '255' }, expected: { addr: '7', valid: '1' } },
+    ],
+  },
+  {
+    id: 'crc_check',
+    label: 'CRC checker',
+    blocks: [
+      { id: 'b1', template: 'crc', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_crc: 'crc' },
+    settle_cycles: 3,
+    // Purely combinational — the CRC check value for the data, polynomial x^8 + x^2 + x + 1.
+    // The expected values come from the same bit-by-bit algorithm the CRC test uses.
+    vectors: [
+      { inputs: { data_in: '0' }, expected: { crc: '0' } },
+      { inputs: { data_in: '1' }, expected: { crc: '7' } },
+      { inputs: { data_in: '165' }, expected: { crc: '114' } },
+      { inputs: { data_in: '60' }, expected: { crc: '180' } },
+      { inputs: { data_in: '255' }, expected: { crc: '243' } },
+    ],
+  },
+  {
+    id: 'demux_check',
+    label: 'Demultiplexer',
+    blocks: [
+      { id: 'b1', template: 'demux', params: { width: 4, num_outputs: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_sel: 'sel', b1_out0: 'out0', b1_out1: 'out1', b1_out2: 'out2', b1_out3: 'out3' },
+    settle_cycles: 3,
+    // Purely combinational — sel picks which output gets data_in, all others are 0.
+    vectors: [
+      { inputs: { data_in: '5', sel: '0' }, expected: { out0: '5', out1: '0', out2: '0', out3: '0' } },
+      { inputs: { data_in: '5', sel: '1' }, expected: { out0: '0', out1: '5', out2: '0', out3: '0' } },
+      { inputs: { data_in: '9', sel: '3' }, expected: { out0: '0', out1: '0', out2: '0', out3: '9' } },
+      { inputs: { data_in: '7', sel: '2' }, expected: { out0: '0', out1: '0', out2: '7', out3: '0' } },
+    ],
+  },
+  {
+    id: 'ram_check',
+    label: 'RAM',
+    blocks: [
+      { id: 'b1', template: 'ram', params: { width: 4, depth: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_write_en: 'write_en', b1_addr: 'addr', b1_write_data: 'write_data', b1_read_data: 'read_data' },
+    settle_cycles: 1,
+    // Single-port: one address, write when write_en is 1, read when it is 0.
+    // settle is 1 because each vector is ONE operation. Write 5 to addr 0,
+    // write 10 to addr 1, then read both back.
+    vectors: [
+      { inputs: { write_en: '1', addr: '0', write_data: '5' }, expected: { read_data: '5' } },
+      { inputs: { write_en: '1', addr: '1', write_data: '10' }, expected: { read_data: '10' } },
+      { inputs: { write_en: '0', addr: '0' }, expected: { read_data: '5' } },
+      { inputs: { write_en: '0', addr: '1' }, expected: { read_data: '10' } },
+    ],
+  },
+  {
+    id: 'digital_clock_check',
+    label: 'Digital clock',
+    blocks: [
+      { id: 'b1', template: 'digital_clock', params: { clocks_per_second: 1 } },
+    ],
+    connections: [],
+    pin_names: { b1_hours: 'hours', b1_minutes: 'minutes', b1_seconds: 'seconds' },
+    settle_cycles: 1,
+    // One clock is one second (clocks_per_second=1), so each vector ticks the clock once.
+    // No data inputs — the clock just runs. Hours and minutes stay 0 here; the minute
+    // rollover is exercised by the template's own test (125 clocks), not by this preset.
+    vectors: [
+      { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '1' } },
+      { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '2' } },
+      { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '3' } },
+      { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '4' } },
+      { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '5' } },
+    ],
+  },
 ]
