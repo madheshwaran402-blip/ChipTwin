@@ -62,6 +62,12 @@ const VARIANTS = {
    uart_rx: [{ clocks_per_bit: 4 }],
   spi_slave: [{ lsb_first: 1 }],
   i2c_master: [{ clocks_per_half: 2 }],
+  i2c_slave: [{ address: 40 }],
+  timer: [{ width: 4, period: 5 }],
+  watchdog: [{ width: 4, timeout_cycles: 10 }],
+  mux: [{ width: 4, num_inputs: 2 }],
+  demux: [{ width: 4, num_outputs: 2 }],
+  decoder: [{ addr_width: 1 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -172,6 +178,30 @@ const MUTATIONS = {
   i2c_master: {
     describe: 'sends a read instead of a write',
     apply: (v) => v.replace("{addr, 1'b0}", "{addr, 1'b1}"),
+  },
+  i2c_slave: {
+    describe: 'address match is inverted',
+    apply: (v) => v.replace('addr_byte[7:1] == ADDRESS', 'addr_byte[7:1] != ADDRESS'),
+  },
+  timer: {
+    describe: 'timeout comes one count late',
+    apply: (v) => v.replace('count == PERIOD - 1', 'count == PERIOD'),
+  },
+   watchdog: {
+    describe: 'watchdog fires one count late',
+    apply: (v) => v.replace('count == TIMEOUT_CYCLES - 1', 'count == TIMEOUT_CYCLES'),
+  },
+   mux: {
+    describe: 'select 0 gives input 1 instead',
+    apply: (v) => v.replace('2\'d0: out = in0;', '2\'d0: out = in1;'),
+  },
+  demux: {
+    describe: 'select 0 sends the data to output 1 instead',
+    apply: (v) => v.replace('2\'d0: out0 = data_in;', '2\'d0: out1 = data_in;'),
+  },
+  decoder: {
+    describe: 'address 0 lights up output 1 instead',
+    apply: (v) => v.replace('2\'d0: out[0] = 1\'b1;', '2\'d0: out[1] = 1\'b1;'),
   },
 }
 

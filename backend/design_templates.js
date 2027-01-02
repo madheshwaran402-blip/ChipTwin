@@ -184,6 +184,54 @@ export const TEMPLATES = [
     description: 'Writes one byte to a 7-bit I2C address: START, address + write bit, ACK, data byte, ACK, STOP.',
     params: [{ key: 'clocks_per_half', label: 'Clock cycles per SCL half-period', min: 1, max: 50, default: 4 }],
   },
+  {
+    id: 'i2c_slave',
+    name: 'I2C Slave',
+    description: 'Answers at one 7-bit address: receives a byte on a write, sends a byte on a read, with ACK after each byte.',
+    params: [{ key: 'address', label: '7-bit slave address', min: 0, max: 127, default: 80 }],
+  },
+  {
+    id: 'timer',
+    name: 'Timer',
+    description: 'Counts up while enabled. timeout pulses for one clock every period clocks, then the count wraps to zero.',
+    params: [
+      { key: 'width', label: 'Counter width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'period', label: 'Clocks per timeout pulse', min: 1, max: 255, default: 10 },
+    ],
+  },
+  {
+    id: 'watchdog',
+    name: 'Watchdog',
+    description: 'Counts up every clock. kick resets the count to zero. If the count reaches the timeout without a kick, reset_out pulses for one clock.',
+    params: [
+      { key: 'width', label: 'Counter width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'timeout_cycles', label: 'Clocks without a kick before reset_out', min: 2, max: 255, default: 20 },
+    ],
+  },
+  {
+    id: 'mux',
+    name: 'Multiplexer',
+    description: 'Selects one of several inputs and sends it to the output. sel picks the input; an out-of-range sel gives 0.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'num_inputs', label: 'Number of inputs', min: 2, max: 8, default: 4 },
+    ],
+  },
+  {
+    id: 'demux',
+    name: 'Demultiplexer',
+    description: 'Sends one input to one of several outputs. sel picks the output; all other outputs are 0.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'num_outputs', label: 'Number of outputs', min: 2, max: 8, default: 4 },
+    ],
+  },
+  {
+    id: 'decoder',
+    name: 'Decoder',
+    description: 'Turns an address into a one-hot output. Only the output matching addr is 1, and only while enable is high.',
+    params: [{ key: 'addr_width', label: 'Address width (bits)', min: 1, max: 4, default: 2 }],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -2539,8 +2587,9 @@ function genSpiSlave(p) {
     '            @(negedge clk); cs_n = 0;\n' +
     '            repeat (2) @(posedge clk);\n' +
     '            for (i = 0; i < 8; i = i + 1) begin\n' +
-    '                @(negedge clk); mosi = value[' + idx + ']; sclk = 0; miso_rx[' + idx + '] = miso;\n' +
+     '                @(negedge clk); mosi = value[' + idx + ']; sclk = 0;\n' +
     '                repeat (2) @(posedge clk);\n' +
+    '                miso_rx[' + idx + '] = miso;\n' +
     '                @(negedge clk); sclk = 1;\n' +
     '                repeat (4) @(posedge clk);\n' +
     '            end\n' +
@@ -2842,6 +2891,737 @@ function genI2cMaster(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genI2cSlave(p) {
+  const ADDR = p.address
+  const top = 'i2c_slave'
+
+  const spec = {
+    title: 'I2C Slave (address ' + ADDR + ')',
+    summary: 'An I2C slave that answers at 7-bit address ' + ADDR + '. On a write it receives one byte and acknowledges it; on a read it sends one byte (data_in) and acknowledges the master. Only one byte per transaction — multi-byte reads are not supported. SDA is split into two ports because ChipTwin checks ports against the spec: sda is the open-drain drive (0 pulls the line low, 1 releases it) and sda_in is the line level read back. The slave watches SCL with the system clock, so the system clock must run faster than SCL.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'System clock (must be faster than SCL)' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high' },
+      { name: 'scl', width: 1, description: 'Serial clock from the master (idles high)' },
+      { name: 'sda_in', width: 1, description: 'SDA line level, read back (wired to the SDA line through a pullup)' },
+      { name: 'data_in', width: 8, description: 'Byte to send on a read' },
+    ],
+    outputs: [
+      { name: 'sda', width: 1, description: 'SDA open-drain drive: 0 pulls the line low, 1 releases it' },
+      { name: 'data_out', width: 8, description: 'Last byte received on a write' },
+      { name: 'data_valid', width: 1, description: 'High after a byte is received or sent, until the next transaction starts' },
+    ],
+    behavior: [
+      'On reset, SDA is released, data_out is 0 and data_valid is 0.',
+      'A START (SDA falls while SCL is high) begins a transaction and clears data_valid. A STOP (SDA rises while SCL is high) ends it.',
+      'The slave samples 8 address bits on the rising edges of SCL. If the address does not match, it stays silent and ignores the rest of the transaction.',
+      'If the address matches, it pulls SDA low for one ACK clock. On a write it then receives 8 data bits, acknowledges them, and data_out takes the byte with data_valid high. On a read it sends data_in, most-significant first, changing SDA while SCL is low.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Write: receive one byte. Read: send one byte. ACK after each byte.',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  scl,\n' +
+    '    output reg sda,\n' +
+    '    input  sda_in,\n' +
+    '    input  [7:0] data_in,\n' +
+    '    output reg [7:0] data_out,\n' +
+    '    output reg data_valid\n' +
+    ');\n' +
+    '    parameter ADDRESS = ' + ADDR + ';\n' +
+    '\n' +
+    '    parameter S_IDLE     = 3\'d0;\n' +
+    '    parameter S_ADDR     = 3\'d1;\n' +
+    '    parameter S_ACK_ADDR = 3\'d2;\n' +
+    '    parameter S_DATA_RX  = 3\'d3;\n' +
+    '    parameter S_ACK_DATA = 3\'d4;\n' +
+    '    parameter S_DATA_TX  = 3\'d5;\n' +
+    '    parameter S_ACK_TX   = 3\'d6;\n' +
+    '\n' +
+    '    reg [2:0] state;\n' +
+    '    reg scl_prev, sda_prev;\n' +
+    '    reg [3:0] bit_count;\n' +
+    '    reg [7:0] shift;\n' +
+    '    reg rw;\n' +
+    '    reg phase;\n' +
+    '    wire [7:0] addr_byte = {shift[6:0], sda_in};\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            state <= S_IDLE;\n' +
+    '            scl_prev <= 1\'b1;\n' +
+    '            sda_prev <= 1\'b1;\n' +
+    '            bit_count <= 4\'d0;\n' +
+    '            shift <= 8\'d0;\n' +
+    '            rw <= 1\'b0;\n' +
+    '            phase <= 1\'b0;\n' +
+    '            sda <= 1\'b1;\n' +
+    '            data_out <= 8\'d0;\n' +
+    '            data_valid <= 1\'b0;\n' +
+    '        end else begin\n' +
+    '            scl_prev <= scl;\n' +
+    '            sda_prev <= sda_in;\n' +
+    '            if (scl == 1\'b1 && sda_prev == 1\'b1 && sda_in == 1\'b0) begin\n' +
+    '                state <= S_ADDR;\n' +
+    '                bit_count <= 4\'d0;\n' +
+    '                shift <= 8\'d0;\n' +
+    '                data_valid <= 1\'b0;\n' +
+    '                sda <= 1\'b1;\n' +
+    '            end else if (scl == 1\'b1 && sda_prev == 1\'b0 && sda_in == 1\'b1) begin\n' +
+    '                state <= S_IDLE;\n' +
+    '                sda <= 1\'b1;\n' +
+    '            end else begin\n' +
+    '                case (state)\n' +
+    '                    S_IDLE: begin\n' +
+    '                        sda <= 1\'b1;\n' +
+    '                    end\n' +
+    '                    S_ADDR: begin\n' +
+    '                        if (scl == 1\'b1 && scl_prev == 1\'b0) begin\n' +
+    '                            shift <= addr_byte;\n' +
+    '                            if (bit_count == 4\'d7) begin\n' +
+    '                                bit_count <= 4\'d0;\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                if (addr_byte[7:1] == ADDRESS) begin\n' +
+    '                                    rw <= addr_byte[0];\n' +
+    '                                    state <= S_ACK_ADDR;\n' +
+    '                                end else begin\n' +
+    '                                    state <= S_IDLE;\n' +
+    '                                end\n' +
+    '                            end else begin\n' +
+    '                                bit_count <= bit_count + 1\'b1;\n' +
+    '                            end\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    S_ACK_ADDR: begin\n' +
+    '                        if (phase == 1\'b0) begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                sda <= 1\'b0;\n' +
+    '                                phase <= 1\'b1;\n' +
+    '                            end\n' +
+    '                        end else begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                sda <= 1\'b1;\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                bit_count <= 4\'d0;\n' +
+    '                                shift <= 8\'d0;\n' +
+    '                                if (rw == 1\'b0) begin\n' +
+    '                                    state <= S_DATA_RX;\n' +
+    '                                end else begin\n' +
+    '                                    sda <= data_in[7];\n' +
+    '                                    state <= S_DATA_TX;\n' +
+    '                                end\n' +
+    '                            end\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    S_DATA_RX: begin\n' +
+    '                        if (scl == 1\'b1 && scl_prev == 1\'b0) begin\n' +
+    '                            shift <= {shift[6:0], sda_in};\n' +
+    '                            if (bit_count == 4\'d7) begin\n' +
+    '                                bit_count <= 4\'d0;\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                state <= S_ACK_DATA;\n' +
+    '                            end else begin\n' +
+    '                                bit_count <= bit_count + 1\'b1;\n' +
+    '                            end\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    S_ACK_DATA: begin\n' +
+    '                        if (phase == 1\'b0) begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                sda <= 1\'b0;\n' +
+    '                                phase <= 1\'b1;\n' +
+    '                            end\n' +
+    '                        end else begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                sda <= 1\'b1;\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                data_out <= shift;\n' +
+    '                                data_valid <= 1\'b1;\n' +
+    '                                state <= S_IDLE;\n' +
+    '                            end\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    S_DATA_TX: begin\n' +
+    '                        if (scl == 1\'b1 && scl_prev == 1\'b0) begin\n' +
+    '                            if (bit_count == 4\'d7) begin\n' +
+    '                                bit_count <= 4\'d0;\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                state <= S_ACK_TX;\n' +
+    '                            end else begin\n' +
+    '                                bit_count <= bit_count + 1\'b1;\n' +
+    '                            end\n' +
+    '                        end else if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                            sda <= data_in[7 - bit_count];\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    S_ACK_TX: begin\n' +
+    '                        if (phase == 1\'b0) begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                sda <= 1\'b1;\n' +
+    '                                phase <= 1\'b1;\n' +
+    '                            end\n' +
+    '                        end else begin\n' +
+    '                            if (scl == 1\'b0 && scl_prev == 1\'b1) begin\n' +
+    '                                phase <= 1\'b0;\n' +
+    '                                data_valid <= 1\'b1;\n' +
+    '                                state <= S_IDLE;\n' +
+    '                            end\n' +
+    '                        end\n' +
+    '                    end\n' +
+    '                    default: state <= S_IDLE;\n' +
+    '                endcase\n' +
+    '            end\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    reg tb_scl, tb_sda;\n' +
+    '    reg [7:0] data_in;\n' +
+    '    wire sda_drv;\n' +
+    '    wire [7:0] data_out;\n' +
+    '    wire data_valid;\n' +
+    '    wire sda_line;\n' +
+    '    reg ack_flag;\n' +
+    '    reg [7:0] read_byte;\n' +
+    '    integer j;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .scl(tb_scl), .sda(sda_drv), .sda_in(sda_line), .data_in(data_in), .data_out(data_out), .data_valid(data_valid));\n' +
+    '\n' +
+    '    assign sda_line = sda_drv ? 1\'bz : 1\'b0;\n' +
+    '    assign sda_line = tb_sda ? 1\'bz : 1\'b0;\n' +
+    '    pullup(sda_line);\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    task start_cond;\n' +
+    '        begin\n' +
+    '            @(negedge clk); tb_sda = 1; tb_scl = 1;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_sda = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task stop_cond;\n' +
+    '        begin\n' +
+    '            @(negedge clk); tb_sda = 0; tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 1;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_sda = 1;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task send_bit;\n' +
+    '        input b;\n' +
+    '        begin\n' +
+    '            @(negedge clk); tb_sda = b; tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 1;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task send_byte;\n' +
+    '        input [7:0] value;\n' +
+    '        output ack;\n' +
+    '        integer k;\n' +
+    '        begin\n' +
+    '            for (k = 7; k >= 0; k = k - 1) send_bit(value[k]);\n' +
+    '            @(negedge clk); tb_sda = 1; tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 1;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            ack = (sda_line == 1\'b0);\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task read_bit;\n' +
+    '        output b;\n' +
+    '        begin\n' +
+    '            @(negedge clk); tb_sda = 1; tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 1;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            b = sda_line;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task read_byte_task;\n' +
+    '        output [7:0] value;\n' +
+    '        integer k;\n' +
+    '        reg b;\n' +
+    '        begin\n' +
+    '            value = 0;\n' +
+    '            for (k = 7; k >= 0; k = k - 1) begin read_bit(b); value[k] = b; end\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    task master_ack;\n' +
+    '        input ack_bit;\n' +
+    '        begin\n' +
+    '            @(negedge clk); tb_sda = ack_bit; tb_scl = 0;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 1;\n' +
+    '            repeat (4) @(posedge clk);\n' +
+    '            @(negedge clk); tb_scl = 0;\n' +
+    '            repeat (2) @(posedge clk);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; tb_scl = 1; tb_sda = 1; data_in = 60; ack_flag = 0; read_byte = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        start_cond;\n' +
+    '        send_byte(160, ack_flag);\n' +
+    '        send_byte(165, ack_flag);\n' +
+    '        stop_cond;\n' +
+    '        #1 $display("ack=%d byte=%d valid=%d", ack_flag, data_out, data_valid);\n' +
+    '        start_cond;\n' +
+    '        send_byte(80, ack_flag);\n' +
+    '        stop_cond;\n' +
+    '        #1 $display("ack=%d byte=%d valid=%d", ack_flag, data_out, data_valid);\n' +
+    '        start_cond;\n' +
+    '        send_byte(161, ack_flag);\n' +
+    '        read_byte_task(read_byte);\n' +
+    '        master_ack(0);\n' +
+    '        stop_cond;\n' +
+    '        #1 $display("ack=%d byte=%d valid=%d", ack_flag, read_byte, data_valid);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    '    initial begin\n' +
+    '        #200000 $display("TIMEOUT"); $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genTimer(p) {
+  const W = p.width
+  const P = p.period
+  const top = 'timer_nbit'
+
+  const spec = {
+    title: W + '-bit Timer (period ' + P + ')',
+    summary: 'A ' + W + '-bit timer. While enable is high it counts up once per clock. Every ' + P + ' clocks timeout pulses high for one clock and the count wraps to zero. While enable is low the count holds and timeout stays low.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high — count and timeout go to zero' },
+      { name: 'enable', width: 1, description: 'Count enable' },
+    ],
+    outputs: [
+      { name: 'count', width: W, description: 'Current count, 0 to period - 1' },
+      { name: 'timeout', width: 1, description: 'Pulses high for one clock every period clocks' },
+    ],
+    behavior: [
+      'On reset, count is 0 and timeout is 0.',
+      'While enable is high, count goes up by one each clock. When count reaches period - 1, the next clock wraps it to 0 and timeout pulses high for that one clock.',
+      'While enable is low, count holds its value and timeout stays low.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Reset: asynchronous, active high',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  enable,\n' +
+    '    output reg [' + (W - 1) + ':0] count,\n' +
+    '    output reg timeout\n' +
+    ');\n' +
+    '    parameter PERIOD = ' + P + ';\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            count <= ' + W + "'d0;\n" +
+    '            timeout <= 1\'b0;\n' +
+    '        end else if (enable) begin\n' +
+    '            if (count == PERIOD - 1) begin\n' +
+    '                count <= ' + W + "'d0;\n" +
+    '                timeout <= 1\'b1;\n' +
+    '            end else begin\n' +
+    '                count <= count + 1\'b1;\n' +
+    '                timeout <= 1\'b0;\n' +
+    '            end\n' +
+    '        end else begin\n' +
+    '            timeout <= 1\'b0;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, enable;\n' +
+    '    wire [' + (W - 1) + ':0] count;\n' +
+    '    wire timeout;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .enable(enable), .count(count), .timeout(timeout));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; enable = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        enable = 1;\n' +
+    '        repeat (25) begin @(posedge clk); #1 $display("count=%d timeout=%d", count, timeout); end\n' +
+    '        enable = 0;\n' +
+    '        repeat (3) begin @(posedge clk); #1 $display("count=%d timeout=%d", count, timeout); end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genWatchdog(p) {
+  const W = p.width
+  const T = p.timeout_cycles
+  const top = 'watchdog'
+
+  const spec = {
+    title: W + '-bit Watchdog (timeout ' + T + ' clocks)',
+     summary: 'A ' + W + '-bit watchdog timer. It counts up once per clock. A kick (one clock high) resets the count to zero. If ' + T + ' clocks pass without a kick, reset_out pulses high for one clock and the count wraps to zero. Use it to reset a chip whose software has stopped responding.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Asynchronous reset, active high — count and reset_out go to zero' },
+      { name: 'kick', width: 1, description: 'Feed the watchdog: one clock high resets the count to zero' },
+    ],
+    outputs: [
+      { name: 'count', width: W, description: 'Clocks since the last kick' },
+      { name: 'reset_out', width: 1, description: 'Pulses high for one clock when the count reaches the timeout' },
+    ],
+    behavior: [
+      'On reset, count is 0 and reset_out is 0.',
+      'Each clock without a kick, count goes up by one.',
+      'A kick resets count to 0 and clears reset_out. A kick wins over a timeout on the same clock.',
+      'After TIMEOUT_CYCLES clocks without a kick, reset_out pulses high for one clock and count wraps to 0.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Reset: asynchronous, active high',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  kick,\n' +
+    '    output reg [' + (W - 1) + ':0] count,\n' +
+    '    output reg reset_out\n' +
+    ');\n' +
+    '    parameter TIMEOUT_CYCLES = ' + T + ';\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            count <= ' + W + "'d0;\n" +
+    '            reset_out <= 1\'b0;\n' +
+    '        end else if (kick) begin\n' +
+    '            count <= ' + W + "'d0;\n" +
+    '            reset_out <= 1\'b0;\n' +
+ '        end else if (count == TIMEOUT_CYCLES - 1) begin\n' +
+    '            count <= ' + W + "'d0;\n" +
+    '            reset_out <= 1\'b1;\n' +
+    '        end else begin\n' +
+    '            count <= count + 1\'b1;\n' +
+    '            reset_out <= 1\'b0;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, kick;\n' +
+    '    wire [' + (W - 1) + ':0] count;\n' +
+    '    wire reset_out;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .kick(kick), .count(count), .reset_out(reset_out));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    task tick;\n' +
+    '        input k;\n' +
+    '        begin\n' +
+    '            kick = k;\n' +
+    '            @(posedge clk); #1 $display("count=%d reset_out=%d", count, reset_out);\n' +
+    '        end\n' +
+    '    endtask\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; kick = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        tick(0); tick(0); tick(0); tick(0); tick(1);\n' +
+    '        tick(0); tick(0); tick(0); tick(0); tick(1);\n' +
+    '        tick(0); tick(0); tick(0); tick(0); tick(1);\n' +
+    '        repeat (22) tick(0);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+function genMux(p) {
+  const W = p.width
+  const N = p.num_inputs
+  const SELW = Math.ceil(Math.log2(N))
+  const top = 'mux_nbit'
+
+  const inputs = []
+  for (let i = 0; i < N; i++) {
+    inputs.push({ name: 'in' + i, width: W, description: 'Input ' + i + ' (test value ' + ((i + 1) * 5) + ')' })
+  }
+  inputs.push({ name: 'sel', width: SELW, description: 'Selects which input goes to out' })
+
+  const spec = {
+    title: W + '-bit ' + N + '-to-1 Multiplexer',
+    summary: 'A ' + W + '-bit multiplexer with ' + N + ' inputs. sel picks which input appears at out. When sel is out of range (only possible when the number of inputs is not a power of two), out is 0.',
+    inputs: inputs,
+    outputs: [
+      { name: 'out', width: W, description: 'The selected input' },
+    ],
+    behavior: [
+      'The output follows the selected input straight away — there is no clock, so out changes as soon as sel or the inputs change.',
+      'sel = 0 gives in0, sel = 1 gives in1, and so on up to sel = ' + (N - 1) + ' which gives in' + (N - 1) + '.',
+      'If sel is out of range (only when the input count is not a power of two), out is 0.',
+    ],
+  }
+
+  let portList = ''
+  for (let i = 0; i < N; i++) {
+    portList += '    input  [' + (W - 1) + ':0] in' + i + ',\n'
+  }
+  portList += '    input  [' + (SELW - 1) + ':0] sel,\n'
+  portList += '    output reg [' + (W - 1) + ':0] out\n'
+
+  let caseLines = ''
+  for (let i = 0; i < N; i++) {
+    caseLines += '            ' + SELW + '\'d' + i + ': out = in' + i + ';\n'
+  }
+
+  let tbDecls = ''
+  let tbValues = ''
+  let tbPorts = ''
+  for (let i = 0; i < N; i++) {
+    tbDecls += '    reg [' + (W - 1) + ':0] in' + i + ';\n'
+    tbValues += 'in' + i + ' = ' + ((i + 1) * 5) + '; '
+    tbPorts += '.in' + i + '(in' + i + '), '
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    portList +
+    ');\n' +
+    '    always @* begin\n' +
+    '        case (sel)\n' +
+    caseLines +
+    '            default: out = ' + W + '\'d0;\n' +
+    '        endcase\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    tbDecls +
+    '    reg [' + (SELW - 1) + ':0] sel;\n' +
+    '    wire [' + (W - 1) + ':0] out;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (' + tbPorts + '.sel(sel), .out(out));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        ' + tbValues + 'sel = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < ' + N + '; i = i + 1) begin sel = i; #1 $display("sel=%d out=%d", sel, out); end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDemux(p) {
+  const W = p.width
+  const N = p.num_outputs
+  const SELW = Math.ceil(Math.log2(N))
+  const TV = W >= 8 ? 100 : (2 ** W - 1)
+  const top = 'demux_nbit'
+
+  const outputs = []
+  for (let i = 0; i < N; i++) {
+    outputs.push({ name: 'out' + i, width: W, description: 'Output ' + i + ' — gets data_in when sel is ' + i + ', otherwise 0' })
+  }
+
+  const spec = {
+    title: W + '-bit 1-to-' + N + ' Demultiplexer',
+    summary: 'A ' + W + '-bit demultiplexer with ' + N + ' outputs. sel picks which output gets data_in; all other outputs are 0.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'The data to send to one output' },
+      { name: 'sel', width: SELW, description: 'Selects which output gets data_in' },
+    ],
+    outputs: outputs,
+    behavior: [
+      'The selected output follows data_in straight away — there is no clock, so the outputs change as soon as sel or data_in change.',
+      'sel = 0 sends data_in to out0, sel = 1 to out1, and so on up to sel = ' + (N - 1) + ' which sends it to out' + (N - 1) + '.',
+      'Every output that is not selected is 0.',
+    ],
+  }
+
+  let portList = ''
+  portList += '    input  [' + (W - 1) + ':0] data_in,\n'
+  portList += '    input  [' + (SELW - 1) + ':0] sel,\n'
+  for (let i = 0; i < N; i++) {
+    portList += '    output reg [' + (W - 1) + ':0] out' + i + (i === N - 1 ? '\n' : ',\n')
+  }
+
+  let zeroLines = ''
+  let caseLines = ''
+  let tbDecls = ''
+  let tbPorts = ''
+  let tbFmt = ''
+  let tbArgs = ''
+  for (let i = 0; i < N; i++) {
+    zeroLines += 'out' + i + ' = ' + W + '\'d0; '
+    caseLines += '            ' + SELW + '\'d' + i + ': out' + i + ' = data_in;\n'
+    tbDecls += '    wire [' + (W - 1) + ':0] out' + i + ';\n'
+    tbPorts += '.out' + i + '(out' + i + '), '
+    tbFmt += ' o' + i + '=%d'
+    tbArgs += ', out' + i
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    portList +
+    ');\n' +
+    '    always @* begin\n' +
+    '        ' + zeroLines + '\n' +
+    '        case (sel)\n' +
+    caseLines +
+    '            default: begin end\n' +
+    '        endcase\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    reg [' + (SELW - 1) + ':0] sel;\n' +
+    tbDecls +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .sel(sel), ' + tbPorts.slice(0, -2) + ');\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        data_in = ' + TV + '; sel = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < ' + N + '; i = i + 1) begin sel = i; #1 $display("sel=%d' + tbFmt + '", sel' + tbArgs + '); end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDecoder(p) {
+  const A = p.addr_width
+  const M = 2 ** A
+  const top = 'decoder_nbit'
+
+  const spec = {
+    title: A + '-bit Decoder (' + M + ' outputs)',
+    summary: 'A ' + A + '-bit decoder with ' + M + ' one-hot outputs. Only the output matching addr is 1, and only while enable is high. With enable low, all outputs are 0.',
+    inputs: [
+      { name: 'addr', width: A, description: 'Address — picks which output goes high' },
+      { name: 'enable', width: 1, description: 'When low, all outputs are 0' },
+    ],
+    outputs: [
+      { name: 'out', width: M, description: 'One-hot output: only the bit matching addr is 1' },
+    ],
+    behavior: [
+      'The output follows the address straight away — there is no clock, so out changes as soon as addr or enable change.',
+      'With enable high, exactly one bit of out is 1 — the bit whose position matches addr (addr = 0 gives out = 1, addr = 1 gives out = 2, and so on).',
+      'With enable low, out is 0 whatever addr is.',
+    ],
+  }
+
+  let caseLines = ''
+  for (let i = 0; i < M; i++) {
+    caseLines += '                ' + A + '\'d' + i + ': out[' + i + '] = 1\'b1;\n'
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (A - 1) + ':0] addr,\n' +
+    '    input  enable,\n' +
+    '    output reg [' + (M - 1) + ':0] out\n' +
+    ');\n' +
+    '    always @* begin\n' +
+    '        out = ' + M + '\'b' + '0'.repeat(M) + ';\n' +
+    '        if (enable) begin\n' +
+    '            case (addr)\n' +
+    caseLines +
+    '                default: begin end\n' +
+    '            endcase\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (A - 1) + ':0] addr;\n' +
+    '    reg enable;\n' +
+    '    wire [' + (M - 1) + ':0] out;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.addr(addr), .enable(enable), .out(out));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        enable = 1; addr = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < ' + M + '; i = i + 1) begin addr = i; #1 $display("addr=%d out=%d", addr, out); end\n' +
+    '        enable = 0; addr = 1;\n' +
+    '        #1 $display("addr=%d out=%d", addr, out);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -2869,7 +3649,13 @@ const GENERATORS = {
   rom: genRom, 
   uart_rx: genUartRx,
   spi_slave: genSpiSlave,
-  i2c_master: genI2cMaster,  
+  i2c_master: genI2cMaster, 
+  i2c_slave: genI2cSlave,
+  timer: genTimer,
+  watchdog: genWatchdog, 
+   mux: genMux,
+  demux: genDemux,
+  decoder: genDecoder,
 }
 
 export function generateDesign(templateId, rawParams) {
@@ -2891,6 +3677,28 @@ export function generateDesign(templateId, rawParams) {
     if (params.threshold > maxVal - 1) {
       return {
         error: `With ${params.width} bits the largest value is ${maxVal}, so the threshold must be at most ${maxVal - 1} (otherwise the alarm could never trigger).`,
+      }
+    }
+  }
+   if (templateId === 'timer') {
+    if (params.period > 2 ** params.width) {
+      return {
+        error: `With ${params.width} bits the count can only reach ${2 ** params.width - 1}, so the period must be at most ${2 ** params.width} (otherwise the timer could never time out).`,
+      }
+    }
+  }
+
+  if (templateId === 'watchdog') {
+    if (params.timeout_cycles >= 2 ** params.width) {
+      return {
+        error: `With ${params.width} bits the count can only reach ${2 ** params.width - 1}, so the timeout must be at most ${2 ** params.width - 1} (otherwise the watchdog could never fire).`,
+      }
+    }
+  }
+   if (templateId === 'mux') {
+    if (params.num_inputs * 5 > 2 ** params.width - 1) {
+      return {
+        error: `With ${params.width} bits the test values (5, 10, 15...) only fit up to ${2 ** params.width - 1}, so ${params.num_inputs} inputs need a wider mux or fewer inputs.`,
       }
     }
   }

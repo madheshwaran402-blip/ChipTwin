@@ -61,6 +61,12 @@ const KEYWORDS = {
    uart_rx: ['receive', 'receiver', 'uart', 'rx'],
   spi_slave: ['slave', 'spi', 'miso', 'mosi'],
   i2c_master: ['i2c', 'iic'],
+  i2c_slave: ['i2c', 'iic', 'slave'],
+  timer: ['timer', 'timeout', 'countdown', 'periodic', 'interval'],
+  watchdog: ['watchdog', 'kick', 'feed'],
+   mux: ['mux', 'multiplexer', 'select'],
+  demux: ['demux', 'demultiplexer'],
+  decoder: ['decoder', 'decode'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

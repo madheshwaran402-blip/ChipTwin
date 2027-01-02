@@ -609,6 +609,112 @@ const CHECKS = {
     if (nack[0][2] !== '1') problems.push(`nack transfer: ack_error should be 1 but was ${nack[0][2]}`)
     return problems
   },
+   i2c_slave(lines, p) {
+    const rows = matches(lines, /^ack=\s*([01])\s+byte=\s*(\d+)\s+valid=([01])$/)
+    if (rows.length !== 3) return [`expected 3 result lines, got ${rows.length}`]
+    const problems = []
+    const expected = [
+      [p.address === 80 ? 1 : 0, p.address === 80 ? 165 : 0, p.address === 80 ? 1 : 0],
+     [p.address === 40 ? 1 : 0, p.address === 80 ? 165 : 0, 0],
+      [p.address === 80 ? 1 : 0, p.address === 80 ? 60 : 255, p.address === 80 ? 1 : 0],
+    ]
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== expected[i][0]) problems.push(`line ${i + 1}: ack should be ${expected[i][0]} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== expected[i][1]) problems.push(`line ${i + 1}: byte should be ${expected[i][1]} but was ${m[2]}`)
+      if (m[3] !== String(expected[i][2])) problems.push(`line ${i + 1}: valid should be ${expected[i][2]} but was ${m[3]}`)
+    })
+    return problems
+  },
+
+  timer(lines, p) {
+    const rows = matches(lines, /^count=\s*(\d+)\s+timeout=([01])$/)
+    if (rows.length !== 28) return [`expected 28 result lines, got ${rows.length}`]
+    const problems = []
+    const frozen = 25 % p.period
+    rows.forEach((m, i) => {
+      let expectedCount
+      let expectedTimeout
+      if (i < 25) {
+        expectedCount = (i + 1) % p.period
+        expectedTimeout = expectedCount === 0 ? '1' : '0'
+      } else {
+        expectedCount = frozen
+        expectedTimeout = '0'
+      }
+      if (parseInt(m[1], 10) !== expectedCount) problems.push(`line ${i + 1}: count should be ${expectedCount} but was ${m[1]}`)
+      if (m[2] !== expectedTimeout) problems.push(`line ${i + 1}: timeout should be ${expectedTimeout} but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  watchdog(lines, p) {
+    const rows = matches(lines, /^count=\s*(\d+)\s+reset_out=([01])$/)
+    if (rows.length !== 37) return [`expected 37 result lines, got ${rows.length}`]
+    const problems = []
+    const T = p.timeout_cycles
+    rows.forEach((m, i) => {
+      let expectedCount
+      let expectedReset
+      if (i < 15) {
+        expectedCount = (i + 1) % 5 === 0 ? 0 : (i + 1) % 5
+        expectedReset = '0'
+      } else {
+        const j = i - 15 + 1
+        expectedCount = j % T
+        expectedReset = expectedCount === 0 ? '1' : '0'
+      }
+      if (parseInt(m[1], 10) !== expectedCount) problems.push(`line ${i + 1}: count should be ${expectedCount} but was ${m[1]}`)
+      if (m[2] !== expectedReset) problems.push(`line ${i + 1}: reset_out should be ${expectedReset} but was ${m[2]}`)
+    })
+    return problems
+  },
+  mux(lines, p) {
+    const rows = matches(lines, /^sel=\s*(\d+)\s+out=\s*(\d+)$/)
+    if (rows.length !== p.num_inputs) return [`expected ${p.num_inputs} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== i) problems.push(`line ${i + 1}: sel should be ${i} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== (i + 1) * 5) problems.push(`line ${i + 1}: out should be ${(i + 1) * 5} but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  demux(lines, p) {
+    const N = p.num_outputs
+    const tv = p.width >= 8 ? 100 : (2 ** p.width - 1)
+    const rows = lines.map((l) => l.trim()).filter((l) => l.startsWith('sel='))
+    if (rows.length !== N) return [`expected ${N} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((line, i) => {
+      const nums = [...line.matchAll(/=\s*(\d+)/g)].map((m) => parseInt(m[1], 10))
+      if (nums.length !== N + 1) {
+        problems.push(`line ${i + 1}: expected ${N + 1} numbers but got ${nums.length}`)
+        return
+      }
+      if (nums[0] !== i) problems.push(`line ${i + 1}: sel should be ${i} but was ${nums[0]}`)
+      for (let k = 0; k < N; k++) {
+        const want = k === i ? tv : 0
+        if (nums[k + 1] !== want) problems.push(`line ${i + 1}: out${k} should be ${want} but was ${nums[k + 1]}`)
+      }
+    })
+    return problems
+  },
+
+  decoder(lines, p) {
+    const M = 2 ** p.addr_width
+    const rows = matches(lines, /^addr=\s*(\d+)\s+out=\s*(\d+)$/)
+    if (rows.length !== M + 1) return [`expected ${M + 1} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      if (i < M) {
+        if (parseInt(m[1], 10) !== i) problems.push(`line ${i + 1}: addr should be ${i} but was ${m[1]}`)
+        if (parseInt(m[2], 10) !== 2 ** i) problems.push(`line ${i + 1}: out should be ${2 ** i} but was ${m[2]}`)
+      } else if (parseInt(m[2], 10) !== 0) {
+        problems.push(`line ${i + 1}: out should be 0 when enable is low but was ${m[2]}`)
+      }
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {
