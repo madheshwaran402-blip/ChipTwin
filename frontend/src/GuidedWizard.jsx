@@ -67,6 +67,9 @@ const KEYWORDS = {
    mux: ['mux', 'multiplexer', 'select'],
   demux: ['demux', 'demultiplexer'],
   decoder: ['decoder', 'decode'],
+  encoder: ['encoder', 'encode'],
+  priority_encoder: ['priority', 'priority encoder'],
+  parity: ['parity', 'parity bit', 'error check'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

@@ -232,6 +232,30 @@ export const TEMPLATES = [
     description: 'Turns an address into a one-hot output. Only the output matching addr is 1, and only while enable is high.',
     params: [{ key: 'addr_width', label: 'Address width (bits)', min: 1, max: 4, default: 2 }],
   },
+   {
+    id: 'encoder',
+    name: 'Encoder',
+    description: 'Turns a one-hot input into a binary address. Exactly one input bit must be high; valid is 1 only then.',
+    params: [
+      { key: 'width', label: 'Input width (bits)', min: 2, max: 16, default: 8 },
+    ],
+  },
+  {
+    id: 'priority_encoder',
+    name: 'Priority Encoder',
+    description: 'Turns a set bit into a binary address. When several bits are high, the highest bit wins.',
+    params: [
+      { key: 'width', label: 'Input width (bits)', min: 2, max: 16, default: 8 },
+    ],
+  },
+  {
+    id: 'parity',
+    name: 'Parity Generator',
+    description: 'Adds a parity check bit: odd is 1 when the data has an odd number of 1 bits, even is its opposite.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -3622,6 +3646,201 @@ function genDecoder(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genEncoder(p) {
+  const W = p.width
+  const SELW = Math.ceil(Math.log2(W))
+  const top = 'encoder_nbit'
+
+  const spec = {
+    title: W + '-bit Encoder (' + W + ' inputs to ' + SELW + ' bits)',
+    summary: 'A ' + W + '-bit encoder. It turns a one-hot input into a binary address: exactly one input bit must be high, and addr is that bit\'s position. valid is 1 only when exactly one bit is high; otherwise addr is 0 and valid is 0.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'One-hot input — exactly one bit should be high' },
+    ],
+    outputs: [
+      { name: 'addr', width: SELW, description: 'Binary address of the set bit' },
+      { name: 'valid', width: 1, description: '1 when exactly one input bit is high, 0 otherwise' },
+    ],
+    behavior: [
+      'The outputs follow the input straight away — there is no clock, so addr and valid change as soon as data_in changes.',
+      'data_in = 1 gives addr = 0, data_in = 2 gives addr = 1, data_in = 4 gives addr = 2, and so on — addr is the position of the single high bit.',
+      'If no bit is high, or more than one bit is high, valid is 0 and addr is 0.',
+    ],
+  }
+
+  let caseLines = ''
+  for (let i = 0; i < W; i++) {
+    let bits = ''
+    for (let b = W - 1; b >= 0; b--) bits += b === i ? '1' : '0'
+    caseLines += '            ' + W + '\'b' + bits + ': addr = ' + SELW + '\'d' + i + ';\n'
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    output reg [' + (SELW - 1) + ':0] addr,\n' +
+    '    output reg valid\n' +
+    ');\n' +
+    '    always @* begin\n' +
+    '        valid = 1\'b1;\n' +
+    '        case (data_in)\n' +
+    caseLines +
+    '            default: begin addr = ' + SELW + '\'d0; valid = 1\'b0; end\n' +
+    '        endcase\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    wire [' + (SELW - 1) + ':0] addr;\n' +
+    '    wire valid;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .addr(addr), .valid(valid));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        data_in = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < ' + W + '; i = i + 1) begin data_in = (1 << i); #1 $display("data_in=%d addr=%d valid=%d", data_in, addr, valid); end\n' +
+    '        data_in = 0;\n' +
+    '        #1 $display("data_in=%d addr=%d valid=%d", data_in, addr, valid);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genPriorityEncoder(p) {
+  const W = p.width
+  const SELW = Math.ceil(Math.log2(W))
+  const top = 'priority_encoder'
+
+  const spec = {
+    title: W + '-bit Priority Encoder',
+    summary: 'A ' + W + '-bit priority encoder. It turns a set bit into a binary address, and when several bits are high at once the highest bit wins. valid is 1 when any bit is high; with no bit high, addr is 0 and valid is 0.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'Input bits — the highest set bit wins' },
+    ],
+    outputs: [
+      { name: 'addr', width: SELW, description: 'Binary address of the highest set bit' },
+      { name: 'valid', width: 1, description: '1 when any input bit is high, 0 otherwise' },
+    ],
+    behavior: [
+      'The outputs follow the input straight away — there is no clock, so addr and valid change as soon as data_in changes.',
+      'When several bits are high, the highest one wins: data_in = 3 (bits 0 and 1) gives addr = 1, data_in = 5 (bits 0 and 2) gives addr = 2.',
+      'If no bit is high, valid is 0 and addr is 0.',
+    ],
+  }
+
+  let ifLines = ''
+  for (let i = W - 1; i >= 0; i--) {
+    ifLines += (i === W - 1 ? '        if (data_in[' + i + ']) begin\n' : '        end else if (data_in[' + i + ']) begin\n')
+    ifLines += '            addr = ' + SELW + '\'d' + i + '; valid = 1\'b1;\n'
+  }
+  ifLines += '        end else begin\n'
+  ifLines += '            addr = ' + SELW + '\'d0; valid = 1\'b0;\n'
+  ifLines += '        end\n'
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    output reg [' + (SELW - 1) + ':0] addr,\n' +
+    '    output reg valid\n' +
+    ');\n' +
+    '    always @* begin\n' +
+    ifLines +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    wire [' + (SELW - 1) + ':0] addr;\n' +
+    '    wire valid;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .addr(addr), .valid(valid));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        data_in = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < ' + W + '; i = i + 1) begin data_in = (1 << i) | 1; #1 $display("data_in=%d addr=%d valid=%d", data_in, addr, valid); end\n' +
+    '        data_in = 0;\n' +
+    '        #1 $display("data_in=%d addr=%d valid=%d", data_in, addr, valid);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genParity(p) {
+  const W = p.width
+  const top = 'parity_nbit'
+
+  const spec = {
+    title: W + '-bit Parity Generator',
+    summary: 'A ' + W + '-bit parity generator. odd is 1 when data_in has an odd number of 1 bits, and even is its opposite. It is the block that adds the check bit to a byte before it is sent, so the receiver can tell whether a bit flipped on the way.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'The data to check' },
+    ],
+    outputs: [
+      { name: 'odd', width: 1, description: '1 when data_in has an odd number of 1 bits' },
+      { name: 'even', width: 1, description: '1 when data_in has an even number of 1 bits (the opposite of odd)' },
+    ],
+    behavior: [
+      'The outputs follow the input straight away — there is no clock, so odd and even change as soon as data_in changes.',
+      'odd is the XOR of all the input bits; even is its opposite, so odd and even are never 1 at the same time.',
+      'data_in = 1 (one 1-bit) gives odd = 1, even = 0; data_in = 3 (two 1-bits) gives odd = 0, even = 1.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    output odd,\n' +
+    '    output even\n' +
+    ');\n' +
+    '    assign odd = ^data_in;\n' +
+    '    assign even = ~^data_in;\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    wire odd;\n' +
+    '    wire even;\n' +
+    '    integer i;\n' +
+    '    reg [7:0] vals [0:7];\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .odd(odd), .even(even));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        vals[0] = 0; vals[1] = 1; vals[2] = 2; vals[3] = 3;\n' +
+    '        vals[4] = 7; vals[5] = 11; vals[6] = 85; vals[7] = 255;\n' +
+    '        data_in = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < 8; i = i + 1) begin data_in = vals[i]; #1 $display("data_in=%d odd=%d even=%d", data_in, odd, even); end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -3656,6 +3875,9 @@ const GENERATORS = {
    mux: genMux,
   demux: genDemux,
   decoder: genDecoder,
+   encoder: genEncoder,
+  priority_encoder: genPriorityEncoder,
+  parity: genParity,
 }
 
 export function generateDesign(templateId, rawParams) {

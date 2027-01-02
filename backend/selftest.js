@@ -68,6 +68,9 @@ const VARIANTS = {
   mux: [{ width: 4, num_inputs: 2 }],
   demux: [{ width: 4, num_outputs: 2 }],
   decoder: [{ addr_width: 1 }],
+   encoder: [{ width: 4 }],
+  priority_encoder: [{ width: 4 }],
+  parity: [{ width: 4 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -202,6 +205,18 @@ const MUTATIONS = {
   decoder: {
     describe: 'address 0 lights up output 1 instead',
     apply: (v) => v.replace('2\'d0: out[0] = 1\'b1;', '2\'d0: out[1] = 1\'b1;'),
+  },
+  encoder: {
+    describe: 'input bit 1 encodes to address 0 instead',
+    apply: (v) => v.replace("8'b00000010: addr = 3'd1;", "8'b00000010: addr = 3'd0;"),
+  },
+  priority_encoder: {
+    describe: 'the highest input bit encodes to the wrong address',
+    apply: (v) => v.replace("addr = 3'd7; valid = 1'b1;", "addr = 3'd6; valid = 1'b1;"),
+  },
+  parity: {
+    describe: 'odd parity is inverted',
+    apply: (v) => v.replace('assign odd = ^data_in;', 'assign odd = ~^data_in;'),
   },
 }
 

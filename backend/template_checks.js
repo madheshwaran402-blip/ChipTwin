@@ -715,6 +715,56 @@ const CHECKS = {
     })
     return problems
   },
+   encoder(lines, p) {
+    const rows = matches(lines, /^data_in=\s*(\d+)\s+addr=\s*(\d+)\s+valid=\s*([01])$/)
+    if (rows.length !== p.width + 1) return [`expected ${p.width + 1} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      if (i < p.width) {
+        if (parseInt(m[1], 10) !== 2 ** i) problems.push(`line ${i + 1}: data_in should be ${2 ** i} but was ${m[1]}`)
+        if (parseInt(m[2], 10) !== i) problems.push(`line ${i + 1}: addr should be ${i} but was ${m[2]}`)
+        if (m[3] !== '1') problems.push(`line ${i + 1}: valid should be 1 but was ${m[3]}`)
+      } else {
+        if (parseInt(m[1], 10) !== 0) problems.push(`line ${i + 1}: data_in should be 0 but was ${m[1]}`)
+        if (parseInt(m[2], 10) !== 0) problems.push(`line ${i + 1}: addr should be 0 but was ${m[2]}`)
+        if (m[3] !== '0') problems.push(`line ${i + 1}: valid should be 0 but was ${m[3]}`)
+      }
+    })
+    return problems
+  },
+
+  priority_encoder(lines, p) {
+    const rows = matches(lines, /^data_in=\s*(\d+)\s+addr=\s*(\d+)\s+valid=\s*([01])$/)
+    if (rows.length !== p.width + 1) return [`expected ${p.width + 1} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      if (i < p.width) {
+        const wantIn = (2 ** i) | 1
+        if (parseInt(m[1], 10) !== wantIn) problems.push(`line ${i + 1}: data_in should be ${wantIn} but was ${m[1]}`)
+        if (parseInt(m[2], 10) !== i) problems.push(`line ${i + 1}: addr should be ${i} but was ${m[2]}`)
+        if (m[3] !== '1') problems.push(`line ${i + 1}: valid should be 1 but was ${m[3]}`)
+      } else {
+        if (parseInt(m[1], 10) !== 0) problems.push(`line ${i + 1}: data_in should be 0 but was ${m[1]}`)
+        if (parseInt(m[2], 10) !== 0) problems.push(`line ${i + 1}: addr should be 0 but was ${m[2]}`)
+        if (m[3] !== '0') problems.push(`line ${i + 1}: valid should be 0 but was ${m[3]}`)
+      }
+    })
+    return problems
+  },
+
+  parity(lines, p) {
+    const rows = matches(lines, /^data_in=\s*(\d+)\s+odd=\s*([01])\s+even=\s*([01])$/)
+    if (rows.length !== 8) return [`expected 8 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      const v = parseInt(m[1], 10)
+      const ones = v.toString(2).split('').filter((b) => b === '1').length
+      const wantOdd = ones % 2
+      if (parseInt(m[2], 10) !== wantOdd) problems.push(`line ${i + 1}: odd should be ${wantOdd} but was ${m[2]} (data_in=${v} has ${ones} one-bits)`)
+      if (parseInt(m[3], 10) !== 1 - wantOdd) problems.push(`line ${i + 1}: even should be ${1 - wantOdd} but was ${m[3]} (data_in=${v} has ${ones} one-bits)`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {
