@@ -1,10 +1,54 @@
 # Changelog
 
+## 2.5.5 — Presets library, day 5
+
+- **5 new presets (32 in total)**: Watchdog, Frequency Divider, Pulse Generator, LED Chaser, Seven-Segment Multiplexing — each with blocks, connections, friendly pin names and test vectors that are known to pass
+- **Watchdog**: counts up while not kicked; after 20 clocks without a kick, reset_out pulses for one clock and the count wraps to 0. Settle is 5, so the reset shows up on the fourth vector
+- **Frequency Divider**: a real slower clock at input divided by 4 — a square wave, 50% duty cycle. No data inputs, the divider just runs
+- **Pulse Generator**: a one-shot — a rising edge on trigger starts a pulse that lasts exactly 4 clocks, then goes low. Holding trigger high does not retrigger it
+- **LED Chaser**: a chasing running light — one LED lit at a time, walking across the bank. No data inputs, the chaser just runs
+- **Seven-Segment Multiplexing**: four digits sharing one set of segment drivers, cycling through them — digit 0 is 2, digit 1 is 5, digit 2 is 1, digit 3 is 0, packed lowest digit first
+- **The preset test now covers 32 presets** in one grouped test, so `npm test` stays 165/165
+- `npm test` 165/165
+
+## 2.5.4 — Presets library, day 4
+
+- **5 new presets (27 in total)**: Adder with Display, Subtractor with Display, Dual-Port RAM, ROM, Timer — each with blocks, connections, friendly pin names and test vectors that are known to pass
+- **Adder with Display**: add two numbers, show the sum, with the carry flag — 9+9 overflows 4 bits, so the sum wraps to 2 and carry goes high
+- **Subtractor with Display**: subtract two numbers, show the difference, with the borrow flag — 2-5 borrows, so the difference wraps to 13 (hex d) and borrow goes high. The display shows hex digits, so d has its own glyph
+- **Dual-Port RAM**: write to one address and read from another in the same cycle — the two ports are independent. Settle is 1, because each vector is one operation
+- **ROM**: read-only — address i holds i times 17. Purely combinational, no clock, no write
+- **Timer**: counts up while enabled; every 10 clocks the timeout pulses for one clock and the count wraps to 0. Settle is 5, so the timeout shows up on every second vector
+- **The preset test now covers 27 presets** in one grouped test, so `npm test` stays 165/165
+- `npm test` 165/165
+
+## 2.5.3 — Presets library, day 3
+
+- **5 new presets (22 in total)**: Priority Encoder, CRC Checker, Demultiplexer, RAM, Digital Clock — each with blocks, connections, friendly pin names and test vectors that are known to pass
+- **Priority Encoder**: highest set bit wins — the address of the highest 1 bit, with a valid flag; what interrupt controllers use
+- **CRC Checker**: the check value for a byte — the receiver works out the same value, and if they differ, a bit flipped on the way (polynomial x^8 + x^2 + x + 1)
+- **Demultiplexer**: send one input to one of four outputs, the others are 0 — the mux in reverse
+- **RAM**: write two values, read them back — the memory you can write and read. Single-port: one address, write when write_en is 1, read when it is 0. Settle is 1, because each vector is one operation
+- **Digital Clock**: a 24-hour clock that ticks once per vector — seconds 1, 2, 3, 4, 5. No data inputs, the clock just runs
+- **The preset test now covers 22 presets** in one grouped test, so `npm test` stays 165/165
+- `npm test` 165/165
+
+## 2.5.2 — Presets library, day 2
+
+- **5 new presets (17 in total)**: Multiplier with Display, Barrel Shifter, Encoder, Stack (LIFO), Parity Checker — each with blocks, connections, friendly pin names and test vectors that are known to pass
+- **Multiplier with Display**: multiply two small numbers, show the product on the display — the multiplier as a pocket calculator (width 2, so the 4-bit product fits the display digit)
+- **Barrel Shifter**: shift left or right by any amount in one step — direction 0 shifts left, 1 shifts right
+- **Encoder**: one-hot in, binary address out, with a valid flag — valid is 1 only when exactly one bit is high
+- **Stack (LIFO)**: push two values, pop them back — last pushed is first popped, with full, empty and level flags. Settle is 1, because each vector is one operation: holding push or pop high for more clocks would push or pop several times
+- **Parity Checker**: odd is 1 when the data has an odd number of 1 bits, even is its opposite — the check bit that catches a flipped bit in transmission
+- **The preset test now covers 17 presets** in one grouped test, so `npm test` stays 165/165
+- `npm test` 165/165
+
 ## 2.5.1 — Presets library, day 1
 
 - **5 new presets (12 in total)**: ALU Calculator with Display, Mux Display, Decoder Display, Register File Display, Division Calculator — each with blocks, connections, friendly pin names and test vectors that are known to pass
 - **ALU Calculator with Display**: add, subtract, AND on the display, with carry and zero flags — the ALU as a pocket calculator
-- **Mux Display**: select one of four inputs and show it — the mux as a channel selector
+- **Mux Display**: select one of three inputs and show it — the mux as a channel selector; sel=3 is out of range and gives 0. (3 inputs, not 4: a 4-bit mux with 4 inputs is rejected by the mux guard in `generateDesign`, because the mux's own test values 5, 10, 15, 20 only fit up to 15 in 4 bits.)
 - **Decoder Display**: the one-hot decoder output (1, 2, 4, 8) shown as a digit; enable low blanks it to 0
 - **Register File Display**: write a value to a register, read it back on the display — the register file as a small memory you can see
 - **Division Calculator**: quotient, remainder and a divide-by-zero flag — dividing by zero gives 0, 0 and the flag, never an unknown value

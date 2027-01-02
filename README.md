@@ -4,7 +4,7 @@
 
 A browser-based environment that takes a chip design from an idea to simulation, synthesis, timing, physical layout and signoff, and lets you try it out against virtual components. Everything is produced by real open-source EDA tools, not mocked data.
 
-**Current state: Day 101 — backend 2.5.1, `npm test` 165/165 passed, 28/28 manual tests passing, 12 presets.**
+**Current state: Day 105 — backend 2.5.5, `npm test` 165/165 passed, 28/28 manual tests passing, 32 presets.**
 
 ## Showcase
 
@@ -85,7 +85,7 @@ Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and 
   43. Seven-Seg Multiplexing — `seven_seg_mux` (N digits on one set of segments)
   44. LED Driver — `led_driver` (chasing running light)
 - **System Builder**: combine template blocks or your own projects into one system, wire outputs to inputs, rename pins, see a block diagram, and create a project from it. Custom blocks use a snapshot of a project's Verilog. Systems can also be used as blocks.
-- **System presets**: counter with display, alarm with UART, button counter with display, slow counter with display, comparator, FIFO queue, alarm with SPI, ALU calculator with display, mux display, decoder display, register file display, and division calculator — 12 in total, each with known-good test vectors.
+- **System presets**: counter with display, alarm with UART, button counter with display, slow counter with display, comparator, FIFO queue, alarm with SPI, ALU calculator with display, mux display (3 inputs), decoder display, register file display, division calculator, multiplier with display, barrel shifter, encoder, stack (LIFO), parity checker, priority encoder, CRC checker, demultiplexer, RAM, digital clock, adder with display, subtractor with display, dual-port RAM, ROM, timer, watchdog, frequency divider, pulse generator, LED chaser, and seven-segment multiplexing — 32 in total, each with known-good test vectors.
 
 **Verify and implement**
 
@@ -123,10 +123,30 @@ Type an idea in plain words at `/guided`. ChipTwin maps it to the templates and 
 - FIFO queue: write three, read three
 - Sensor alarm sends a byte over SPI
 - ALU calculator with 7-segment display
-- Mux selects one of four inputs to display
+- Mux selects one of three inputs to display
 - Decoder output shown on a 7-segment display
 - Register file with a 7-segment display
 - Division calculator
+- Multiplier with 7-segment display
+- Barrel shifter
+- Encoder
+- Stack (LIFO)
+- Parity checker
+- Priority encoder
+- CRC checker
+- Demultiplexer
+- RAM
+- Digital clock
+- Adder with 7-segment display
+- Subtractor with 7-segment display
+- Dual-port RAM
+- ROM
+- Timer
+- Watchdog
+- Frequency divider
+- Pulse generator
+- LED chaser
+- Seven-segment multiplexing
 
 Each preset carries test vectors that are known to pass, and `npm test` runs every preset.
 
@@ -179,7 +199,7 @@ cd backend
 npm test
 ```
 
-**Day 101 result: 165/165 checks passed, plus 28/28 manual tests passing. The template library is complete — 44 templates — and the presets library has begun: 12 presets.**
+**Day 105 result: 165/165 checks passed, plus 28/28 manual tests passing. The template library is complete — 44 templates — and the presets library is growing: 32 presets.**
 
 ```
 cd backend

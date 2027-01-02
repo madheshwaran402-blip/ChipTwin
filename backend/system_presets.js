@@ -494,4 +494,102 @@ export const PRESETS = [
       { inputs: {}, expected: { count: '0', timeout: '1' } },
     ],
   },
+  {
+    id: 'watchdog_check',
+    label: 'Watchdog',
+    blocks: [
+      { id: 'b1', template: 'watchdog', params: { width: 8, timeout_cycles: 20 } },
+    ],
+    connections: [],
+    pin_names: { b1_kick: 'kick', b1_count: 'count', b1_reset_out: 'reset_out' },
+    settle_cycles: 5,
+    // Counts up while not kicked; after 20 clocks without a kick, reset_out pulses
+    // for one clock and the count wraps to 0. Each vector runs 5 clocks, so the
+    // reset shows up on the fourth vector — after 20 clocks. Kick stays 0 throughout.
+    vectors: [
+      { inputs: { kick: '0' }, expected: { count: '5', reset_out: '0' } },
+      { inputs: {}, expected: { count: '10', reset_out: '0' } },
+      { inputs: {}, expected: { count: '15', reset_out: '0' } },
+      { inputs: {}, expected: { count: '0', reset_out: '1' } },
+      { inputs: {}, expected: { count: '5', reset_out: '0' } },
+    ],
+  },
+  {
+    id: 'freq_divider_check',
+    label: 'Frequency divider',
+    blocks: [
+      { id: 'b1', template: 'freq_divider', params: { divide: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_clk_out: 'clk_out', b1_count: 'count' },
+    settle_cycles: 1,
+    // A real slower clock at input divided by 4 — a square wave, 50% duty cycle.
+    // No data inputs, the divider just runs. Each vector is one clock.
+    vectors: [
+      { inputs: {}, expected: { count: '1', clk_out: '1' } },
+      { inputs: {}, expected: { count: '2', clk_out: '0' } },
+      { inputs: {}, expected: { count: '3', clk_out: '0' } },
+      { inputs: {}, expected: { count: '0', clk_out: '1' } },
+      { inputs: {}, expected: { count: '1', clk_out: '1' } },
+    ],
+  },
+  {
+    id: 'pulse_generator_check',
+    label: 'Pulse generator',
+    blocks: [
+      { id: 'b1', template: 'pulse_generator', params: { pulse_width: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_trigger: 'trigger', b1_pulse: 'pulse' },
+    settle_cycles: 1,
+    // A one-shot — a rising edge on trigger starts a pulse that lasts exactly
+    // 4 clocks, then goes low. Holding trigger high does not retrigger it.
+    // Each vector is one clock.
+    vectors: [
+      { inputs: { trigger: '1' }, expected: { pulse: '1' } },
+      { inputs: {}, expected: { pulse: '1' } },
+      { inputs: {}, expected: { pulse: '1' } },
+      { inputs: {}, expected: { pulse: '1' } },
+      { inputs: {}, expected: { pulse: '0' } },
+    ],
+  },
+  {
+    id: 'led_driver_check',
+    label: 'LED chaser',
+    blocks: [
+      { id: 'b1', template: 'led_driver', params: { num_leds: 8, clocks_per_step: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_leds: 'leds' },
+    settle_cycles: 4,
+    // A chasing running light — one LED lit at a time, walking across the bank.
+    // No data inputs, the chaser just runs. Each vector runs 4 clocks, so the
+    // lit LED moves one step per vector: 2, 4, 8, 16.
+    vectors: [
+      { inputs: {}, expected: { leds: '2' } },
+      { inputs: {}, expected: { leds: '4' } },
+      { inputs: {}, expected: { leds: '8' } },
+      { inputs: {}, expected: { leds: '16' } },
+    ],
+  },
+  {
+    id: 'seven_seg_mux_check',
+    label: 'Seven-segment multiplexing',
+    blocks: [
+      { id: 'b1', template: 'seven_seg_mux', params: { num_digits: 4, clocks_per_digit: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_digits_in: 'digits_in', b1_seg: 'seg', b1_digit_sel: 'digit_sel' },
+    settle_cycles: 4,
+    // Four digits sharing one set of segment drivers, cycling through them —
+    // digit 0 is 2, digit 1 is 5, digit 2 is 1, digit 3 is 0, packed lowest
+    // digit first (0x0152). Each vector runs 4 clocks, so the shown digit
+    // moves one step per vector: 5, 1, 0, then back to 2.
+    vectors: [
+      { inputs: { digits_in: '0x0152' }, expected: { digit_sel: '2', seg: '0b1101101' } },
+      { inputs: {}, expected: { digit_sel: '4', seg: '0b0000110' } },
+      { inputs: {}, expected: { digit_sel: '8', seg: '0b0111111' } },
+      { inputs: {}, expected: { digit_sel: '1', seg: '0b1011011' } },
+    ],
+  },
 ]
