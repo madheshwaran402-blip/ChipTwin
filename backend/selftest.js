@@ -71,6 +71,9 @@ const VARIANTS = {
    encoder: [{ width: 4 }],
   priority_encoder: [{ width: 4 }],
   parity: [{ width: 4 }],
+  stack: [{ width: 4 }],
+  dual_port_ram: [{ width: 4 }],
+  crc: [{ width: 4 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -217,6 +220,18 @@ const MUTATIONS = {
   parity: {
     describe: 'odd parity is inverted',
     apply: (v) => v.replace('assign odd = ^data_in;', 'assign odd = ~^data_in;'),
+  },
+   stack: {
+    describe: 'written data is inverted',
+    apply: (v) => v.replace('mem[ptr] <= data_in;', 'mem[ptr] <= ~data_in;'),
+  },
+  dual_port_ram: {
+    describe: 'written data is inverted',
+    apply: (v) => v.replace('mem[write_addr] <= write_data;', 'mem[write_addr] <= ~write_data;'),
+  },
+  crc: {
+    describe: 'the CRC polynomial is wrong',
+    apply: (v) => v.replace("crc_tmp ^ 8'd7;", "crc_tmp ^ 8'd6;"),
   },
 }
 

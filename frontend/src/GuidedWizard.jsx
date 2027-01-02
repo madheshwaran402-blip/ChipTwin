@@ -70,6 +70,9 @@ const KEYWORDS = {
   encoder: ['encoder', 'encode'],
   priority_encoder: ['priority', 'priority encoder'],
   parity: ['parity', 'parity bit', 'error check'],
+  stack: ['stack', 'lifo', 'push', 'pop'],
+  dual_port_ram: ['dual', 'dualport'],
+  crc: ['crc', 'checksum'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

@@ -256,6 +256,32 @@ export const TEMPLATES = [
       { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
     ],
   },
+  {
+    id: 'stack',
+    name: 'Stack (LIFO)',
+    description: 'A last-in-first-out stack. Push writes to the top, pop reads the top back. Full and empty flags included.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Depth (words)', min: 2, max: 16, default: 4 },
+    ],
+  },
+  {
+    id: 'dual_port_ram',
+    name: 'Dual-Port RAM',
+    description: 'A RAM with separate read and write ports — write one address and read another at the same time.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+      { key: 'depth', label: 'Depth (words)', min: 2, max: 16, default: 4 },
+    ],
+  },
+  {
+    id: 'crc',
+    name: 'CRC Generator',
+    description: 'A CRC check value for a data word. Catches a flipped bit in transmission or storage.',
+    params: [
+      { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -3841,6 +3867,266 @@ function genParity(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genStack(p) {
+  const W = p.width
+  const D = p.depth
+  const LW = Math.ceil(Math.log2(D + 1))
+  const top = 'stack_nbit'
+
+  const spec = {
+    title: W + '-bit Stack (' + D + ' words, LIFO)',
+    summary: 'A ' + W + '-bit last-in-first-out stack with ' + D + ' words. Push writes data_in on top, pop reads the top back. Full is 1 when the stack holds ' + D + ' words, empty is 1 when it holds none. Push and pop are never used at the same time in this block.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Clears the stack' },
+      { name: 'push', width: 1, description: 'Write data_in on top (when not full)' },
+      { name: 'pop', width: 1, description: 'Read the top back (when not empty)' },
+      { name: 'data_in', width: W, description: 'Data to push' },
+    ],
+    outputs: [
+      { name: 'data_out', width: W, description: 'Top of the stack after a pop' },
+      { name: 'full', width: 1, description: '1 when the stack holds ' + D + ' words' },
+      { name: 'empty', width: 1, description: '1 when the stack holds no words' },
+      { name: 'level', width: LW, description: 'How many words the stack holds' },
+    ],
+    behavior: [
+      'Push and pop happen on the rising clock edge. Push writes data_in at the top and level goes up by 1; pop reads the top into data_out and level goes down by 1.',
+      'The last value pushed is the first value popped: push 5, 10, 15, 20, then pop gives 20, 15, 10, 5.',
+      'Push when full does nothing; pop when empty does nothing. data_out keeps its last value until the next pop.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: push and pop on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  push,\n' +
+    '    input  pop,\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    output reg [' + (W - 1) + ':0] data_out,\n' +
+    '    output full,\n' +
+    '    output empty,\n' +
+    '    output [' + (LW - 1) + ':0] level\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] mem [0:' + (D - 1) + '];\n' +
+    '    reg [' + (LW - 1) + ':0] ptr;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    assign full = (ptr == ' + D + ');\n' +
+    '    assign empty = (ptr == 0);\n' +
+    '    assign level = ptr;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            for (i = 0; i < ' + D + '; i = i + 1) mem[i] <= ' + W + '\'d0;\n' +
+    '            ptr <= ' + LW + '\'d0;\n' +
+    '            data_out <= ' + W + '\'d0;\n' +
+    '        end else if (push && !full) begin\n' +
+    '            mem[ptr] <= data_in;\n' +
+    '            ptr <= ptr + 1;\n' +
+    '        end else if (pop && !empty) begin\n' +
+    '            ptr <= ptr - 1;\n' +
+    '            data_out <= mem[ptr - 1];\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, push, pop;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    wire [' + (W - 1) + ':0] data_out;\n' +
+    '    wire full, empty;\n' +
+    '    wire [' + (LW - 1) + ':0] level;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .push(push), .pop(pop), .data_in(data_in), .data_out(data_out), .full(full), .empty(empty), .level(level));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; push = 0; pop = 0; data_in = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        data_in = 5; push = 1; @(posedge clk); #1 push = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        data_in = 10; push = 1; @(posedge clk); #1 push = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        data_in = 15; push = 1; @(posedge clk); #1 push = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        data_in = 20; push = 1; @(posedge clk); #1 push = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        pop = 1; @(posedge clk); #1 pop = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        pop = 1; @(posedge clk); #1 pop = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        pop = 1; @(posedge clk); #1 pop = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        pop = 1; @(posedge clk); #1 pop = 0;\n' +
+    '        #1 $display("level=%d data_out=%d full=%d empty=%d", level, data_out, full, empty);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDualPortRam(p) {
+  const W = p.width
+  const D = p.depth
+  const A = Math.ceil(Math.log2(D))
+  const top = 'dual_port_ram'
+
+  const spec = {
+    title: W + '-bit Dual-Port RAM (' + D + ' words)',
+    summary: 'A ' + W + '-bit RAM with ' + D + ' words and two separate ports: a write port (write_en, write_addr, write_data) and a read port (read_addr, read_data). Write one address and read a different address at the same time — the read is combinational, the write happens on the rising clock edge.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Clears all words to 0' },
+      { name: 'write_en', width: 1, description: 'Write when 1' },
+      { name: 'write_addr', width: A, description: 'Address to write to' },
+      { name: 'write_data', width: W, description: 'Data to write' },
+      { name: 'read_addr', width: A, description: 'Address to read from' },
+    ],
+    outputs: [
+      { name: 'read_data', width: W, description: 'Contents at read_addr' },
+    ],
+    behavior: [
+      'Write is synchronous: on the rising clock edge, when write_en is 1, the word at write_addr becomes write_data.',
+      'Read is combinational: read_data is the contents at read_addr straight away, with no clock.',
+      'The two ports are independent — write to one address while reading another in the same cycle, and the read still shows the old value at its own address.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked write, combinational read',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  write_en,\n' +
+    '    input  [' + (A - 1) + ':0] write_addr,\n' +
+    '    input  [' + (W - 1) + ':0] write_data,\n' +
+    '    input  [' + (A - 1) + ':0] read_addr,\n' +
+    '    output [' + (W - 1) + ':0] read_data\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] mem [0:' + (D - 1) + '];\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    assign read_data = mem[read_addr];\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            for (i = 0; i < ' + D + '; i = i + 1) mem[i] <= ' + W + '\'d0;\n' +
+    '        end else if (write_en) begin\n' +
+    '            mem[write_addr] <= write_data;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, write_en;\n' +
+    '    reg [' + (A - 1) + ':0] write_addr;\n' +
+    '    reg [' + (W - 1) + ':0] write_data;\n' +
+    '    reg [' + (A - 1) + ':0] read_addr;\n' +
+    '    wire [' + (W - 1) + ':0] read_data;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .write_en(write_en), .write_addr(write_addr), .write_data(write_data), .read_addr(read_addr), .read_data(read_data));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; write_en = 0; write_addr = 0; write_data = 0; read_addr = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        write_en = 1; write_addr = 0; write_data = 5; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("read_addr=%d read_data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 1; write_data = 10; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 1; #1 $display("read_addr=%d read_data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 2; write_data = 15; @(posedge clk); #1 write_en = 0;\n' +
+    '        read_addr = 2; #1 $display("read_addr=%d read_data=%d", read_addr, read_data);\n' +
+    '        write_en = 1; write_addr = 3; write_data = 20; read_addr = 0; @(posedge clk); #1 write_en = 0;\n' +
+    '        #1 $display("read_addr=%d read_data=%d", read_addr, read_data);\n' +
+    '        read_addr = 3; #1 $display("read_addr=%d read_data=%d", read_addr, read_data);\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genCrc(p) {
+  const W = p.width
+  const POLY = 7 & ((1 << W) - 1)
+  const top = 'crc_nbit'
+
+  const spec = {
+    title: W + '-bit CRC Generator',
+    summary: 'A ' + W + '-bit CRC (cyclic redundancy check) generator. It works out a check value for data_in: feed the data and the check value out, and the receiver works out the same check value — if they differ, a bit flipped on the way. Polynomial x^' + W + ' + x^2 + x + 1 (low bits ' + POLY + '), starting value 0.',
+    inputs: [
+      { name: 'data_in', width: W, description: 'The data to check' },
+    ],
+    outputs: [
+      { name: 'crc', width: W, description: 'Check value for data_in' },
+    ],
+    behavior: [
+      'The check value follows the input straight away — there is no clock, so crc changes as soon as data_in changes.',
+      'crc is worked out bit by bit, most significant bit first, with the polynomial x^' + W + ' + x^2 + x + 1.',
+      'data_in = 0 gives crc = 0; data_in = 1 gives crc = 7. The same data always gives the same check value.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Combinational: no clock, no reset',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  [' + (W - 1) + ':0] data_in,\n' +
+    '    output reg [' + (W - 1) + ':0] crc\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] crc_tmp;\n' +
+    '    reg fb;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    always @* begin\n' +
+    '        crc_tmp = ' + W + '\'d0;\n' +
+    '        for (i = 0; i < ' + W + '; i = i + 1) begin\n' +
+    '            fb = crc_tmp[' + (W - 1) + '] ^ data_in[' + (W - 1) + ' - i];\n' +
+    '            crc_tmp = {crc_tmp[' + (W - 2) + ':0], 1\'b0};\n' +
+    '            if (fb) crc_tmp = crc_tmp ^ ' + W + '\'d' + POLY + ';\n' +
+    '        end\n' +
+    '        crc = crc_tmp;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg [' + (W - 1) + ':0] data_in;\n' +
+    '    wire [' + (W - 1) + ':0] crc;\n' +
+    '    integer i;\n' +
+    '    reg [7:0] vals [0:7];\n' +
+    '\n' +
+    '    ' + top + ' uut (.data_in(data_in), .crc(crc));\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        vals[0] = 0; vals[1] = 1; vals[2] = 2; vals[3] = 3;\n' +
+    '        vals[4] = 165; vals[5] = 60; vals[6] = 255; vals[7] = 85;\n' +
+    '        data_in = 0;\n' +
+    '        #1;\n' +
+    '        for (i = 0; i < 8; i = i + 1) begin data_in = vals[i]; #1 $display("data_in=%d crc=%d", data_in, crc); end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -3878,6 +4164,9 @@ const GENERATORS = {
    encoder: genEncoder,
   priority_encoder: genPriorityEncoder,
   parity: genParity,
+  stack: genStack,
+  dual_port_ram: genDualPortRam,
+  crc: genCrc,
 }
 
 export function generateDesign(templateId, rawParams) {

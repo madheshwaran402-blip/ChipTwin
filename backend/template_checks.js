@@ -765,6 +765,58 @@ const CHECKS = {
     })
     return problems
   },
+   stack(lines, p) {
+    const rows = matches(lines, /^level=\s*(\d+)\s+data_out=\s*(\d+)\s+full=\s*([01])\s+empty=\s*([01])$/)
+    if (rows.length !== 8) return [`expected 8 result lines, got ${rows.length}`]
+    const mask = (1 << p.width) - 1
+    const vals = [5, 10, 15, 20].map((v) => v & mask)
+    const want = [
+      [1, 0, 0, 0], [2, 0, 0, 0], [3, 0, 0, 0], [4, 0, 1, 0],
+      [3, vals[3], 0, 0], [2, vals[2], 0, 0], [1, vals[1], 0, 0], [0, vals[0], 0, 1],
+    ]
+    const names = ['level', 'data_out', 'full', 'empty']
+    const problems = []
+    rows.forEach((m, i) => {
+      for (let k = 0; k < 4; k++) {
+        if (parseInt(m[k + 1], 10) !== want[i][k]) problems.push(`line ${i + 1}: ${names[k]} should be ${want[i][k]} but was ${m[k + 1]}`)
+      }
+    })
+    return problems
+  },
+
+  dual_port_ram(lines, p) {
+    const rows = matches(lines, /^read_addr=\s*(\d+)\s+read_data=\s*(\d+)$/)
+    if (rows.length !== 5) return [`expected 5 result lines, got ${rows.length}`]
+    const mask = (1 << p.width) - 1
+    const vals = [5, 10, 15, 20].map((v) => v & mask)
+    const want = [[0, vals[0]], [1, vals[1]], [2, vals[2]], [0, vals[0]], [3, vals[3]]]
+    const problems = []
+    rows.forEach((m, i) => {
+      if (parseInt(m[1], 10) !== want[i][0]) problems.push(`line ${i + 1}: read_addr should be ${want[i][0]} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== want[i][1]) problems.push(`line ${i + 1}: read_data should be ${want[i][1]} but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  crc(lines, p) {
+    const rows = matches(lines, /^data_in=\s*(\d+)\s+crc=\s*(\d+)$/)
+    if (rows.length !== 8) return [`expected 8 result lines, got ${rows.length}`]
+    const mask = (1 << p.width) - 1
+    const poly = 7 & mask
+    const problems = []
+    rows.forEach((m, i) => {
+      const v = parseInt(m[1], 10)
+      let crc = 0
+      for (let j = 0; j < p.width; j++) {
+        const bit = (v >> (p.width - 1 - j)) & 1
+        const fb = ((crc >> (p.width - 1)) & 1) ^ bit
+        crc = (crc << 1) & mask
+        if (fb) crc = (crc ^ poly) & mask
+      }
+      if (parseInt(m[2], 10) !== crc) problems.push(`line ${i + 1}: crc should be ${crc} but was ${m[2]} (data_in=${v})`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {
