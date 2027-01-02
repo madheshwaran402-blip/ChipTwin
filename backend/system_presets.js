@@ -214,4 +214,95 @@ export const PRESETS = [
       { inputs: { a: '255', b: '16' }, expected: { quotient: '15', remainder: '15', div_by_zero: '0' } },
     ],
   },
+   {
+    id: 'multiplier_display',
+    label: 'Multiplier with 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'multiplier', params: { width: 2 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.product', to: 'b2.digit' }],
+    pin_names: { b1_a: 'a', b1_b: 'b', b2_seg: 'display' },
+    settle_cycles: 3,
+    // Width 2, so the product is 4 bits and fits the display digit; the multiplier is combinational, the display is registered
+    vectors: [
+      { inputs: { a: '2', b: '3' }, expected: { display: '0b1111101' } },
+      { inputs: { a: '3', b: '3' }, expected: { display: '0b1101111' } },
+      { inputs: { a: '1', b: '2' }, expected: { display: '0b1011011' } },
+      { inputs: { a: '0', b: '3' }, expected: { display: '0b0111111' } },
+    ],
+  },
+  {
+    id: 'barrel_shifter_check',
+    label: 'Barrel shifter',
+    blocks: [
+      { id: 'b1', template: 'barrel_shifter', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_shift_amt: 'shift_amt', b1_direction: 'direction', b1_data_out: 'data_out' },
+    settle_cycles: 3,
+    // Purely combinational — direction 0 shifts left, 1 shifts right, by shift_amt in one step
+    vectors: [
+      { inputs: { data_in: '1', shift_amt: '1', direction: '0' }, expected: { data_out: '2' } },
+      { inputs: { data_in: '128', shift_amt: '1', direction: '1' }, expected: { data_out: '64' } },
+      { inputs: { data_in: '15', shift_amt: '4', direction: '0' }, expected: { data_out: '240' } },
+      { inputs: { data_in: '240', shift_amt: '4', direction: '1' }, expected: { data_out: '15' } },
+    ],
+  },
+  {
+    id: 'encoder_check',
+    label: 'Encoder',
+    blocks: [
+      { id: 'b1', template: 'encoder', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_addr: 'addr', b1_valid: 'valid' },
+    settle_cycles: 3,
+    // One-hot in, binary address out; valid is 1 only when exactly one bit is high.
+    // When valid is 0 the address is not checked (it has no meaning there).
+    vectors: [
+      { inputs: { data_in: '1' }, expected: { addr: '0', valid: '1' } },
+      { inputs: { data_in: '4' }, expected: { addr: '2', valid: '1' } },
+      { inputs: { data_in: '128' }, expected: { addr: '7', valid: '1' } },
+      { inputs: { data_in: '0' }, expected: { valid: '0' } },
+      { inputs: { data_in: '3' }, expected: { valid: '0' } },
+    ],
+  },
+  {
+    id: 'stack_check',
+    label: 'Stack (LIFO)',
+    blocks: [
+      { id: 'b1', template: 'stack', params: { width: 4, depth: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_push: 'push', b1_pop: 'pop', b1_data_in: 'data_in', b1_data_out: 'data_out', b1_full: 'full', b1_empty: 'empty', b1_level: 'level' },
+    settle_cycles: 1,
+    // settle is 1 because each vector is ONE operation: holding push or pop high
+    // for more clocks would push or pop several times. Push 5, push 10, pop (10),
+    // pop (5) — last pushed is first popped.
+    vectors: [
+      { inputs: { push: '1', pop: '0', data_in: '5' }, expected: { data_out: '0', full: '0', empty: '0', level: '1' } },
+      { inputs: { push: '1', pop: '0', data_in: '10' }, expected: { data_out: '0', full: '0', empty: '0', level: '2' } },
+      { inputs: { push: '0', pop: '1' }, expected: { data_out: '10', full: '0', empty: '0', level: '1' } },
+      { inputs: { push: '0', pop: '1' }, expected: { data_out: '5', full: '0', empty: '1', level: '0' } },
+    ],
+  },
+  {
+    id: 'parity_check',
+    label: 'Parity checker',
+    blocks: [
+      { id: 'b1', template: 'parity', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_data_in: 'data_in', b1_odd: 'odd', b1_even: 'even' },
+    settle_cycles: 3,
+    // Purely combinational — odd is 1 when the data has an odd number of 1 bits, even is its opposite
+    vectors: [
+      { inputs: { data_in: '0' }, expected: { odd: '0', even: '1' } },
+      { inputs: { data_in: '1' }, expected: { odd: '1', even: '0' } },
+      { inputs: { data_in: '7' }, expected: { odd: '1', even: '0' } },
+      { inputs: { data_in: '170' }, expected: { odd: '0', even: '1' } },
+      { inputs: { data_in: '255' }, expected: { odd: '0', even: '1' } },
+    ],
+  },
 ]
