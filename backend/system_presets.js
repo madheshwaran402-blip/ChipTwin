@@ -399,4 +399,99 @@ export const PRESETS = [
       { inputs: {}, expected: { hours: '0', minutes: '0', seconds: '5' } },
     ],
   },
+  {
+    id: 'adder_display',
+    label: 'Adder with 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'adder', params: { width: 4 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.sum', to: 'b2.digit' }],
+    pin_names: { b1_a: 'a', b1_b: 'b', b1_carry: 'carry', b2_seg: 'display' },
+    settle_cycles: 3,
+    // The adder is combinational, the display is registered. 9+9 overflows 4 bits,
+    // so the sum wraps to 2 and carry goes high — the carry flag is the proof.
+    vectors: [
+      { inputs: { a: '5', b: '3' }, expected: { display: '0b1111111', carry: '0' } },
+      { inputs: { a: '9', b: '9' }, expected: { display: '0b1011011', carry: '1' } },
+      { inputs: { a: '7', b: '2' }, expected: { display: '0b1101111', carry: '0' } },
+      { inputs: { a: '0', b: '0' }, expected: { display: '0b0111111', carry: '0' } },
+    ],
+  },
+  {
+    id: 'subtractor_display',
+    label: 'Subtractor with 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'subtractor', params: { width: 4 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.diff', to: 'b2.digit' }],
+    pin_names: { b1_a: 'a', b1_b: 'b', b1_borrow: 'borrow', b2_seg: 'display' },
+    settle_cycles: 3,
+    // The subtractor is combinational, the display is registered. 2-5 borrows,
+    // so the difference wraps to 13 (hex d) and borrow goes high — the borrow
+    // flag is the proof. The display shows hex digits, so d has its own glyph.
+    vectors: [
+      { inputs: { a: '7', b: '2' }, expected: { display: '0b1101101', borrow: '0' } },
+      { inputs: { a: '8', b: '1' }, expected: { display: '0b0000111', borrow: '0' } },
+      { inputs: { a: '9', b: '9' }, expected: { display: '0b0111111', borrow: '0' } },
+      { inputs: { a: '2', b: '5' }, expected: { display: '0b1011110', borrow: '1' } },
+    ],
+  },
+  {
+    id: 'dual_port_ram_check',
+    label: 'Dual-port RAM',
+    blocks: [
+      { id: 'b1', template: 'dual_port_ram', params: { width: 4, depth: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_write_en: 'write_en', b1_write_addr: 'write_addr', b1_write_data: 'write_data', b1_read_addr: 'read_addr', b1_read_data: 'read_data' },
+    settle_cycles: 1,
+    // Two ports: write to one address and read from another in the same cycle.
+    // settle is 1 because each vector is ONE operation. The second vector proves
+    // the ports are independent — writing to addr 1 while reading addr 0 still
+    // shows the old value 5, not the value being written.
+    vectors: [
+      { inputs: { write_en: '1', write_addr: '0', write_data: '5', read_addr: '0' }, expected: { read_data: '5' } },
+      { inputs: { write_en: '1', write_addr: '1', write_data: '10', read_addr: '0' }, expected: { read_data: '5' } },
+      { inputs: { write_en: '0', read_addr: '1' }, expected: { read_data: '10' } },
+      { inputs: { write_en: '0', read_addr: '0' }, expected: { read_data: '5' } },
+    ],
+  },
+  {
+    id: 'rom_check',
+    label: 'ROM',
+    blocks: [
+      { id: 'b1', template: 'rom', params: { width: 8, depth: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_addr: 'addr', b1_data: 'data' },
+    settle_cycles: 3,
+    // Read-only — address i holds i times 17. Purely combinational, no clock, no write.
+    vectors: [
+      { inputs: { addr: '0' }, expected: { data: '0' } },
+      { inputs: { addr: '1' }, expected: { data: '17' } },
+      { inputs: { addr: '2' }, expected: { data: '34' } },
+      { inputs: { addr: '3' }, expected: { data: '51' } },
+    ],
+  },
+  {
+    id: 'timer_check',
+    label: 'Timer',
+    blocks: [
+      { id: 'b1', template: 'timer', params: { width: 8, period: 10 } },
+    ],
+    connections: [],
+    pin_names: { b1_enable: 'enable', b1_count: 'count', b1_timeout: 'timeout' },
+    settle_cycles: 5,
+    // Counts up while enabled; every 10 clocks the timeout pulses for one clock
+    // and the count wraps to 0. Each vector runs 5 clocks, so the timeout shows
+    // up on every second vector — after 10 clocks, then after 20.
+    vectors: [
+      { inputs: { enable: '1' }, expected: { count: '5', timeout: '0' } },
+      { inputs: {}, expected: { count: '0', timeout: '1' } },
+      { inputs: {}, expected: { count: '5', timeout: '0' } },
+      { inputs: {}, expected: { count: '0', timeout: '1' } },
+    ],
+  },
 ]
