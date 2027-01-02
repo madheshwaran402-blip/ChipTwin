@@ -592,4 +592,106 @@ export const PRESETS = [
       { inputs: {}, expected: { digit_sel: '1', seg: '0b1011011' } },
     ],
   },
+  {
+    id: 'traffic_light_check',
+    label: 'Traffic light',
+    blocks: [
+      { id: 'b1', template: 'traffic_light', params: { red: 4, green: 4, yellow: 2 } },
+    ],
+    connections: [],
+    pin_names: { b1_light: 'light' },
+    settle_cycles: 2,
+    // light is a 2-bit code: 0 is red, 1 is green, 2 is yellow. The cycle is
+    // red 4, green 4, yellow 2, then back to red. Each vector runs 2 clocks.
+    // Note: the first red after reset is only 3 clocks (the counter starts at 0),
+    // so the first vector (2 clocks) is still red and the second (4 clocks) is green.
+    vectors: [
+      { inputs: {}, expected: { light: '0' } },
+      { inputs: {}, expected: { light: '1' } },
+      { inputs: {}, expected: { light: '1' } },
+      { inputs: {}, expected: { light: '2' } },
+      { inputs: {}, expected: { light: '0' } },
+    ],
+  },
+  {
+    id: 'shift_register_check',
+    label: 'Shift register',
+    blocks: [
+      { id: 'b1', template: 'shift_register', params: { width: 8 } },
+    ],
+    connections: [],
+    pin_names: { b1_shift_en: 'shift_en', b1_serial_in: 'serial_in', b1_data: 'data' },
+    settle_cycles: 1,
+    // Shifts left, bringing serial_in in at the lowest bit. settle is 1 because
+    // each vector is ONE shift. Pattern 1,1,0,1,0 gives data 1, 3, 6, 13, 26.
+    vectors: [
+      { inputs: { shift_en: '1', serial_in: '1' }, expected: { data: '1' } },
+      { inputs: { serial_in: '1' }, expected: { data: '3' } },
+      { inputs: { serial_in: '0' }, expected: { data: '6' } },
+      { inputs: { serial_in: '1' }, expected: { data: '13' } },
+      { inputs: { serial_in: '0' }, expected: { data: '26' } },
+    ],
+  },
+  {
+    id: 'pwm_check',
+    label: 'PWM',
+    blocks: [
+      { id: 'b1', template: 'pwm', params: { width: 4 } },
+    ],
+    connections: [],
+    pin_names: { b1_duty: 'duty', b1_pwm_out: 'pwm_out' },
+    settle_cycles: 4,
+    // A free-running 4-bit counter is compared against duty (8 here): pwm_out is
+    // high while the counter is below duty, so it is high for 8 clocks and low
+    // for 8 clocks. Each vector runs 4 clocks.
+    vectors: [
+      { inputs: { duty: '8' }, expected: { pwm_out: '1' } },
+      { inputs: {}, expected: { pwm_out: '1' } },
+      { inputs: {}, expected: { pwm_out: '0' } },
+      { inputs: {}, expected: { pwm_out: '0' } },
+      { inputs: {}, expected: { pwm_out: '1' } },
+    ],
+  },
+  {
+    id: 'pwm_deadtime_check',
+    label: 'PWM with dead-time',
+    blocks: [
+      { id: 'b1', template: 'pwm_deadtime', params: { width: 4, dead_time: 2 } },
+    ],
+    connections: [],
+    pin_names: { b1_duty: 'duty', b1_pwm_h: 'pwm_h', b1_pwm_l: 'pwm_l' },
+    settle_cycles: 2,
+    // Two complementary outputs for a half-bridge. When one turns off, the other
+    // waits 2 clocks before turning on, so they are never 1 at the same time.
+    // The first and fifth vectors are the dead-time gaps — neither output is on.
+    // Each vector runs 2 clocks.
+    vectors: [
+      { inputs: { duty: '8' }, expected: { pwm_h: '0', pwm_l: '0' } },
+      { inputs: {}, expected: { pwm_h: '1', pwm_l: '0' } },
+      { inputs: {}, expected: { pwm_h: '1', pwm_l: '0' } },
+      { inputs: {}, expected: { pwm_h: '1', pwm_l: '0' } },
+      { inputs: {}, expected: { pwm_h: '0', pwm_l: '0' } },
+      { inputs: {}, expected: { pwm_h: '0', pwm_l: '1' } },
+    ],
+  },
+  {
+    id: 'divider_display',
+    label: 'Divider with 7-segment display',
+    blocks: [
+      { id: 'b1', template: 'divider', params: { width: 4 } },
+      { id: 'b2', template: 'seven_seg', params: { hex: 1 } },
+    ],
+    connections: [{ from: 'b1.quotient', to: 'b2.digit' }],
+    pin_names: { b1_a: 'a', b1_b: 'b', b1_remainder: 'remainder', b1_div_by_zero: 'div_by_zero', b2_seg: 'display' },
+    settle_cycles: 3,
+    // Width 4, so a and b are 0-15. The divider is combinational, the display is
+    // registered. The quotient goes to the display; the remainder and the
+    // divide-by-zero flag are checked alongside it.
+    vectors: [
+      { inputs: { a: '12', b: '3' }, expected: { display: '0b1100110', remainder: '0', div_by_zero: '0' } },
+      { inputs: { a: '14', b: '3' }, expected: { display: '0b1100110', remainder: '2', div_by_zero: '0' } },
+      { inputs: { a: '15', b: '4' }, expected: { display: '0b1001111', remainder: '3', div_by_zero: '0' } },
+      { inputs: { a: '10', b: '2' }, expected: { display: '0b1101101', remainder: '0', div_by_zero: '0' } },
+    ],
+  },
 ]
