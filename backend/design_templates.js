@@ -282,6 +282,30 @@ export const TEMPLATES = [
       { key: 'width', label: 'Data width (bits)', min: 2, max: 16, default: 8 },
     ],
   },
+   {
+    id: 'freq_divider',
+    name: 'Frequency Divider',
+    description: 'Divides the input clock down to a slower square-wave clock. The output is a 50% duty-cycle clock at the input frequency divided by N.',
+    params: [
+      { key: 'divide', label: 'Divide by', min: 2, max: 64, default: 4 },
+    ],
+  },
+  {
+    id: 'pulse_generator',
+    name: 'Pulse Generator',
+    description: 'A one-shot pulse generator. A rising edge on trigger starts a pulse that lasts a set number of clocks.',
+    params: [
+      { key: 'pulse_width', label: 'Pulse width (clocks)', min: 1, max: 32, default: 4 },
+    ],
+  },
+  {
+    id: 'digital_clock',
+    name: 'Digital Clock',
+    description: 'A 24-hour digital clock. Counts hours, minutes and seconds from a clock input, with a settable number of clocks per second.',
+    params: [
+      { key: 'clocks_per_second', label: 'Clocks per second', min: 1, max: 1000, default: 1 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -4127,6 +4151,254 @@ function genCrc(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genFreqDivider(p) {
+  const D = p.divide
+  const CW = Math.ceil(Math.log2(D))
+  const top = 'freq_divider'
+
+  const spec = {
+    title: 'Frequency Divider (divide by ' + D + ')',
+    summary: 'A frequency divider that turns the input clock into a slower square-wave clock at the input frequency divided by ' + D + '. The output is a 50% duty-cycle clock (for even divide values): it is high for the first half of each count and low for the second half. Unlike the Clock Divider, which gives a 1-clock tick pulse, this gives a real clock you can feed to another block.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Input clock' },
+      { name: 'reset', width: 1, description: 'Resets the counter to 0' },
+    ],
+    outputs: [
+      { name: 'clk_out', width: 1, description: 'Divided clock, 50% duty cycle for even divide values' },
+      { name: 'count', width: CW, description: 'Current count, 0 to ' + (D - 1) },
+    ],
+    behavior: [
+      'count goes 0, 1, 2, ... up to ' + (D - 1) + ', then wraps back to 0, one step per input clock.',
+      'clk_out is 1 while count is in the first half of the count (' + Math.floor(D / 2) + ' clocks) and 0 for the second half, so the output period is ' + D + ' input clocks.',
+      'For odd divide values the duty cycle is not exactly 50% — the high half is ' + Math.floor(D / 2) + ' clocks out of ' + D + '.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: counter on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    output clk_out,\n' +
+    '    output reg [' + (CW - 1) + ':0] count\n' +
+    ');\n' +
+    '    assign clk_out = (count < ' + D + ' / 2);\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            count <= ' + CW + '\'d0;\n' +
+    '        end else if (count == ' + D + ' - 1) begin\n' +
+    '            count <= ' + CW + '\'d0;\n' +
+    '        end else begin\n' +
+    '            count <= count + 1;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    wire clk_out;\n' +
+    '    wire [' + (CW - 1) + ':0] count;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .clk_out(clk_out), .count(count));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1;\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < 16; i = i + 1) begin\n' +
+    '            @(posedge clk); #1 $display("count=%d clk_out=%d", count, clk_out);\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genPulseGenerator(p) {
+  const PW = p.pulse_width
+  const CW = Math.max(1, Math.ceil(Math.log2(PW)))
+  const top = 'pulse_generator'
+
+  const spec = {
+    title: 'Pulse Generator (' + PW + '-clock pulse)',
+    summary: 'A one-shot pulse generator. A rising edge on trigger starts a pulse on the output that lasts exactly ' + PW + ' clocks, then goes low. Holding trigger high does not retrigger it — trigger must go low and high again for the next pulse.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Clears the pulse and the counter' },
+      { name: 'trigger', width: 1, description: 'Rising edge starts a pulse' },
+    ],
+    outputs: [
+      { name: 'pulse', width: 1, description: 'High for ' + PW + ' clocks after a trigger' },
+    ],
+    behavior: [
+      'A rising edge on trigger starts the pulse: pulse goes high on the next clock edge and stays high for ' + PW + ' clocks.',
+      'After ' + PW + ' clocks pulse goes low and the generator is idle again, ready for the next trigger.',
+      'Holding trigger high does not start another pulse — only a new rising edge does.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: one-shot on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  trigger,\n' +
+    '    output reg pulse\n' +
+    ');\n' +
+    '    reg active;\n' +
+    '    reg trigger_prev;\n' +
+    '    reg [' + (CW - 1) + ':0] counter;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            active <= 1\'b0;\n' +
+    '            trigger_prev <= 1\'b0;\n' +
+    '            counter <= ' + CW + '\'d0;\n' +
+    '            pulse <= 1\'b0;\n' +
+    '        end else begin\n' +
+    '            trigger_prev <= trigger;\n' +
+    '            if (trigger && !trigger_prev && !active) begin\n' +
+    '                active <= 1\'b1;\n' +
+    '                counter <= ' + CW + '\'d0;\n' +
+    '                pulse <= 1\'b1;\n' +
+    '            end else if (active) begin\n' +
+    '                if (counter == ' + PW + ' - 1) begin\n' +
+    '                    active <= 1\'b0;\n' +
+    '                    pulse <= 1\'b0;\n' +
+    '                end else begin\n' +
+    '                    counter <= counter + 1;\n' +
+    '                end\n' +
+    '            end\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset, trigger;\n' +
+    '    wire pulse;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .trigger(trigger), .pulse(pulse));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; trigger = 0;\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < 2; i = i + 1) begin\n' +
+    '            trigger = 1;\n' +
+    '            repeat (6) begin @(posedge clk); #1 $display("pulse=%d", pulse); trigger = 0; end\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genDigitalClock(p) {
+  const CPS = p.clocks_per_second
+  const DW = Math.max(1, Math.ceil(Math.log2(CPS)))
+  const top = 'digital_clock'
+
+  const spec = {
+    title: 'Digital Clock (' + CPS + ' clock' + (CPS === 1 ? '' : 's') + ' per second)',
+    summary: 'A 24-hour digital clock. It counts hours, minutes and seconds from the clock input: every ' + CPS + ' clock' + (CPS === 1 ? '' : 's') + ' is one second. Seconds roll over at 59 into minutes, minutes roll over at 59 into hours, and hours roll over at 23 back to 0.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock — ' + CPS + ' clocks make one second' },
+      { name: 'reset', width: 1, description: 'Resets the time to 00:00:00' },
+    ],
+    outputs: [
+      { name: 'hours', width: 5, description: 'Hours, 0 to 23' },
+      { name: 'minutes', width: 6, description: 'Minutes, 0 to 59' },
+      { name: 'seconds', width: 6, description: 'Seconds, 0 to 59' },
+    ],
+    behavior: [
+      'Every ' + CPS + ' clock' + (CPS === 1 ? '' : 's') + ' is one second: seconds goes up by 1.',
+      'Seconds 59 rolls over to 0 and minutes goes up by 1; minutes 59 rolls over to 0 and hours goes up by 1; hours 23 rolls over to 0.',
+      'Reset sets the time to 00:00:00.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: time advances on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    output reg [4:0] hours,\n' +
+    '    output reg [5:0] minutes,\n' +
+    '    output reg [5:0] seconds\n' +
+    ');\n' +
+    '    reg [' + (DW - 1) + ':0] div_count;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            div_count <= ' + DW + '\'d0;\n' +
+    '            hours <= 5\'d0;\n' +
+    '            minutes <= 6\'d0;\n' +
+    '            seconds <= 6\'d0;\n' +
+    '        end else if (div_count == ' + CPS + ' - 1) begin\n' +
+    '            div_count <= ' + DW + '\'d0;\n' +
+    '            if (seconds == 59) begin\n' +
+    '                seconds <= 6\'d0;\n' +
+    '                if (minutes == 59) begin\n' +
+    '                    minutes <= 6\'d0;\n' +
+    '                    if (hours == 23) hours <= 5\'d0;\n' +
+    '                    else hours <= hours + 1;\n' +
+    '                end else begin\n' +
+    '                    minutes <= minutes + 1;\n' +
+    '                end\n' +
+    '            end else begin\n' +
+    '                seconds <= seconds + 1;\n' +
+    '            end\n' +
+    '        end else begin\n' +
+    '            div_count <= div_count + 1;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    wire [4:0] hours;\n' +
+    '    wire [5:0] minutes;\n' +
+    '    wire [5:0] seconds;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .hours(hours), .minutes(minutes), .seconds(seconds));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1;\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < 125; i = i + 1) begin\n' +
+    '            @(posedge clk); #1 $display("hours=%d minutes=%d seconds=%d", hours, minutes, seconds);\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -4167,6 +4439,9 @@ const GENERATORS = {
   stack: genStack,
   dual_port_ram: genDualPortRam,
   crc: genCrc,
+   freq_divider: genFreqDivider,
+  pulse_generator: genPulseGenerator,
+  digital_clock: genDigitalClock,
 }
 
 export function generateDesign(templateId, rawParams) {

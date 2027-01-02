@@ -817,6 +817,45 @@ const CHECKS = {
     })
     return problems
   },
+   freq_divider(lines, p) {
+    const rows = matches(lines, /^count=\s*(\d+)\s+clk_out=\s*([01])$/)
+    if (rows.length !== 16) return [`expected 16 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      const wantCount = (i + 1) % p.divide
+      const wantOut = wantCount < Math.floor(p.divide / 2) ? 1 : 0
+      if (parseInt(m[1], 10) !== wantCount) problems.push(`line ${i + 1}: count should be ${wantCount} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== wantOut) problems.push(`line ${i + 1}: clk_out should be ${wantOut} but was ${m[2]} (count=${wantCount})`)
+    })
+    return problems
+  },
+
+  pulse_generator(lines, p) {
+    const rows = matches(lines, /^pulse=\s*([01])$/)
+    if (rows.length !== 12) return [`expected 12 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      const want = (i % 6) < p.pulse_width ? 1 : 0
+      if (parseInt(m[1], 10) !== want) problems.push(`line ${i + 1}: pulse should be ${want} but was ${m[1]}`)
+    })
+    return problems
+  },
+
+  digital_clock(lines, p) {
+    const rows = matches(lines, /^hours=\s*(\d+)\s+minutes=\s*(\d+)\s+seconds=\s*(\d+)$/)
+    if (rows.length !== 125) return [`expected 125 result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      const total = Math.floor((i + 1) / p.clocks_per_second)
+      const wantH = Math.floor(total / 3600) % 24
+      const wantM = Math.floor(total / 60) % 60
+      const wantS = total % 60
+      if (parseInt(m[1], 10) !== wantH) problems.push(`line ${i + 1}: hours should be ${wantH} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== wantM) problems.push(`line ${i + 1}: minutes should be ${wantM} but was ${m[2]}`)
+      if (parseInt(m[3], 10) !== wantS) problems.push(`line ${i + 1}: seconds should be ${wantS} but was ${m[3]}`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

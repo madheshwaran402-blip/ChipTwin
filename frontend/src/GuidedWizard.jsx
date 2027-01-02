@@ -73,6 +73,9 @@ const KEYWORDS = {
   stack: ['stack', 'lifo', 'push', 'pop'],
   dual_port_ram: ['dual', 'dualport'],
   crc: ['crc', 'checksum'],
+  freq_divider: ['frequency', 'divider'],
+  pulse_generator: ['pulse', 'one-shot', 'oneshot'],
+  digital_clock: ['digital clock', 'time', 'hours', 'minutes'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

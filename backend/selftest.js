@@ -74,6 +74,9 @@ const VARIANTS = {
   stack: [{ width: 4 }],
   dual_port_ram: [{ width: 4 }],
   crc: [{ width: 4 }],
+   freq_divider: [{ divide: 2 }],
+  pulse_generator: [{ pulse_width: 2 }],
+  digital_clock: [{ clocks_per_second: 2 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -232,6 +235,18 @@ const MUTATIONS = {
   crc: {
     describe: 'the CRC polynomial is wrong',
     apply: (v) => v.replace("crc_tmp ^ 8'd7;", "crc_tmp ^ 8'd6;"),
+  },
+  freq_divider: {
+    describe: 'the output clock has the wrong duty cycle',
+    apply: (v) => v.replace('count < 4 / 2', 'count < 4 / 4'),
+  },
+  pulse_generator: {
+    describe: 'the pulse is one clock too long',
+    apply: (v) => v.replace('counter == 4 - 1', 'counter == 4'),
+  },
+  digital_clock: {
+    describe: 'the minute rolls over one second early',
+    apply: (v) => v.replace('seconds == 59', 'seconds == 58'),
   },
 }
 
