@@ -76,6 +76,9 @@ const KEYWORDS = {
   freq_divider: ['frequency', 'divider'],
   pulse_generator: ['pulse', 'one-shot', 'oneshot'],
   digital_clock: ['digital clock', 'time', 'hours', 'minutes'],
+  pwm_deadtime: ['dead-time', 'deadtime', 'half-bridge', 'motor'],
+  seven_seg_mux: ['multiplex', 'multiplexing', 'digits', 'display'],
+  led_driver: ['led', 'chaser', 'running light'],
 }
 
 // A word matches a keyword ONLY if it is exactly the same word.

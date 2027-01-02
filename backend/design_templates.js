@@ -306,6 +306,33 @@ export const TEMPLATES = [
       { key: 'clocks_per_second', label: 'Clocks per second', min: 1, max: 1000, default: 1 },
     ],
   },
+  {
+    id: 'pwm_deadtime',
+    name: 'PWM with Dead-Time',
+    description: 'A PWM generator with dead-time for a half-bridge. Two complementary outputs — when one turns off, the other waits a set number of clocks before turning on, so the two are never on at the same time.',
+    params: [
+      { key: 'width', label: 'Counter width (bits)', min: 2, max: 8, default: 4 },
+      { key: 'dead_time', label: 'Dead-time (clocks)', min: 1, max: 8, default: 2 },
+    ],
+  },
+  {
+    id: 'seven_seg_mux',
+    name: 'Seven-Seg Multiplexing',
+    description: 'A multiplexed 7-segment display driver. Cycles through N digits, showing one at a time on a single set of segments.',
+    params: [
+      { key: 'num_digits', label: 'Number of digits', min: 2, max: 8, default: 4 },
+      { key: 'clocks_per_digit', label: 'Clocks per digit', min: 1, max: 100, default: 4 },
+    ],
+  },
+  {
+    id: 'led_driver',
+    name: 'LED Driver',
+    description: 'A chasing LED driver. One LED lit at a time, walking across the bank and back again.',
+    params: [
+      { key: 'num_leds', label: 'Number of LEDs', min: 2, max: 16, default: 8 },
+      { key: 'clocks_per_step', label: 'Clocks per step', min: 1, max: 100, default: 4 },
+    ],
+  },
 ]
 
 // NOTE: comments inside generated Verilog must never contain the word "module",
@@ -4399,6 +4426,313 @@ function genDigitalClock(p) {
 
   return { top_module: top, spec, verilog_code, testbench_code }
 }
+function genPwmDeadtime(p) {
+  const W = p.width
+  const DT = p.dead_time
+  const DTW = Math.ceil(Math.log2(DT + 1))
+  const DUTY = 1 << (W - 1)
+  const top = 'pwm_deadtime'
+
+  const spec = {
+    title: W + '-bit PWM with Dead-Time (' + DT + '-clock dead-time)',
+    summary: 'A PWM generator with dead-time for driving a half-bridge (motor driver, power converter). It gives two complementary outputs, pwm_h and pwm_l: when one turns off, the other waits ' + DT + ' clocks before turning on, so the two are never on at the same time and the bridge never short-circuits. Unlike the plain PWM, which gives one output, this gives the pair a power stage needs.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Clears the counter and both outputs' },
+      { name: 'duty', width: W, description: 'Compare value — pwm is high while the counter is below duty' },
+    ],
+    outputs: [
+      { name: 'pwm_h', width: 1, description: 'High-side output' },
+      { name: 'pwm_l', width: 1, description: 'Low-side output, the complement with dead-time' },
+    ],
+    behavior: [
+      'A free-running counter goes 0, 1, 2, ... up to ' + ((1 << W) - 1) + ', then wraps. The ideal PWM is high while the counter is below duty.',
+      'pwm_h turns on ' + DT + ' clocks after the ideal PWM rises, and turns off the moment it falls. pwm_l turns on ' + DT + ' clocks after the ideal PWM falls, and turns off the moment it rises.',
+      'pwm_h and pwm_l are never 1 at the same time — that is the whole point of the dead-time.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: counter and dead-time on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  [' + (W - 1) + ':0] duty,\n' +
+    '    output pwm_h,\n' +
+    '    output pwm_l\n' +
+    ');\n' +
+    '    reg [' + (W - 1) + ':0] counter;\n' +
+    '    reg pwm_h_r, pwm_l_r;\n' +
+    '    reg [' + (DTW - 1) + ':0] dt_count;\n' +
+    '    reg raw_prev;\n' +
+    '    wire pwm_raw = (counter < duty);\n' +
+    '\n' +
+    '    assign pwm_h = pwm_h_r;\n' +
+    '    assign pwm_l = pwm_l_r;\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            counter <= ' + W + '\'d0;\n' +
+    '            pwm_h_r <= 1\'b0;\n' +
+    '            pwm_l_r <= 1\'b0;\n' +
+    '            dt_count <= ' + DTW + '\'d0;\n' +
+    '            raw_prev <= 1\'b0;\n' +
+    '        end else begin\n' +
+    '            counter <= counter + 1;\n' +
+    '            raw_prev <= pwm_raw;\n' +
+    '            if (pwm_raw && !raw_prev) begin\n' +
+    '                pwm_l_r <= 1\'b0;\n' +
+    '                dt_count <= ' + DTW + '\'d1;\n' +
+    '            end else if (!pwm_raw && raw_prev) begin\n' +
+    '                pwm_h_r <= 1\'b0;\n' +
+    '                dt_count <= ' + DTW + '\'d1;\n' +
+    '            end else if (dt_count != 0) begin\n' +
+    '                if (dt_count == ' + DT + ') begin\n' +
+    '                    dt_count <= ' + DTW + '\'d0;\n' +
+    '                    if (pwm_raw) pwm_h_r <= 1\'b1;\n' +
+    '                    else pwm_l_r <= 1\'b1;\n' +
+    '                end else begin\n' +
+    '                    dt_count <= dt_count + 1;\n' +
+    '                end\n' +
+    '            end\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    reg [' + (W - 1) + ':0] duty;\n' +
+    '    wire pwm_h, pwm_l;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .duty(duty), .pwm_h(pwm_h), .pwm_l(pwm_l));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; duty = ' + DUTY + ';\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < 32; i = i + 1) begin\n' +
+    '            @(posedge clk); #1 $display("pwm_h=%d pwm_l=%d", pwm_h, pwm_l);\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genSevenSegMux(p) {
+  const ND = p.num_digits
+  const CPD = p.clocks_per_digit
+  const DW = Math.max(1, Math.ceil(Math.log2(ND)))
+  const CW = Math.max(1, Math.ceil(Math.log2(CPD)))
+  const top = 'seven_seg_mux'
+
+  const spec = {
+    title: 'Seven-Segment Multiplexing (' + ND + ' digits)',
+    summary: 'A multiplexed 7-segment display driver for ' + ND + ' digits. It shows one digit at a time, cycling through them fast enough that the eye sees all ' + ND + ' digits lit at once. Each digit is shown for ' + CPD + ' clocks, then the next digit. The digit values come in as one packed input, 4 bits per digit, lowest digit first.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Resets the digit counter to digit 0' },
+      { name: 'digits_in', width: ND * 4, description: 'Packed digit values, 4 bits per digit, digit 0 in the lowest 4 bits' },
+    ],
+    outputs: [
+      { name: 'seg', width: 7, description: 'Segment pattern for the currently shown digit' },
+      { name: 'digit_sel', width: ND, description: 'One-hot — which digit is currently shown' },
+    ],
+    behavior: [
+      'The driver cycles through the digits in order: digit 0, digit 1, ... digit ' + (ND - 1) + ', then back to digit 0.',
+      'Each digit is shown for ' + CPD + ' clocks. seg is the 7-segment pattern for that digit\'s value, and digit_sel has one bit high — the bit for the digit being shown.',
+      'Only one digit is ever selected at a time, so a real display would need only one set of segment drivers for all ' + ND + ' digits.',
+    ],
+  }
+
+  const GLYPHS = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
+  const DIGIT_VALS = [2, 5, 1, 0, 3, 7, 9, 4]
+  const vals = DIGIT_VALS.slice(0, ND)
+  let packed = 0
+  for (let d = ND - 1; d >= 0; d--) packed = (packed << 4) | vals[d]
+  const packedHex = packed.toString(16).toUpperCase()
+
+  let digitValLines = ''
+  for (let d = 0; d < ND; d++) {
+    digitValLines += '            ' + DW + '\'d' + d + ': digit_val = digits_in[' + (d * 4 + 3) + ':' + (d * 4) + '];\n'
+  }
+  let glyphLines = ''
+  for (let g = 0; g < 16; g++) {
+    const bits = GLYPHS[g].toString(2).padStart(7, '0')
+    glyphLines += '            4\'d' + g + ': seg = 7\'b' + bits + ';\n'
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: digit cycling on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    input  [' + (ND * 4 - 1) + ':0] digits_in,\n' +
+    '    output reg [6:0] seg,\n' +
+    '    output reg [' + (ND - 1) + ':0] digit_sel\n' +
+    ');\n' +
+    '    reg [' + (DW - 1) + ':0] digit_idx;\n' +
+    '    reg [' + (CW - 1) + ':0] clk_count;\n' +
+    '    reg [3:0] digit_val;\n' +
+    '\n' +
+    '    always @* begin\n' +
+    '        digit_sel = ' + ND + '\'d0;\n' +
+    '        digit_sel[digit_idx] = 1\'b1;\n' +
+    '    end\n' +
+    '\n' +
+    '    always @* begin\n' +
+    '        case (digit_idx)\n' +
+    digitValLines +
+    '            default: digit_val = digits_in[3:0];\n' +
+    '        endcase\n' +
+    '    end\n' +
+    '\n' +
+    '    always @* begin\n' +
+    '        case (digit_val)\n' +
+    glyphLines +
+    '            default: seg = 7\'b0000000;\n' +
+    '        endcase\n' +
+    '    end\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            digit_idx <= ' + DW + '\'d0;\n' +
+    '            clk_count <= ' + CW + '\'d0;\n' +
+    '        end else if (clk_count == ' + CPD + ' - 1) begin\n' +
+    '            clk_count <= ' + CW + '\'d0;\n' +
+    '            if (digit_idx == ' + ND + ' - 1) digit_idx <= ' + DW + '\'d0;\n' +
+    '            else digit_idx <= digit_idx + 1;\n' +
+    '        end else begin\n' +
+    '            clk_count <= clk_count + 1;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const cycles = ND * CPD * 2
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    reg [' + (ND * 4 - 1) + ':0] digits_in;\n' +
+    '    wire [6:0] seg;\n' +
+    '    wire [' + (ND - 1) + ':0] digit_sel;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .digits_in(digits_in), .seg(seg), .digit_sel(digit_sel));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1; digits_in = ' + (ND * 4) + '\'h' + packedHex + ';\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < ' + cycles + '; i = i + 1) begin\n' +
+    '            @(posedge clk); #1 $display("sel=%d seg=%d", digit_sel, seg);\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
+
+function genLedDriver(p) {
+  const N = p.num_leds
+  const CPS = p.clocks_per_step
+  const PW = Math.max(1, Math.ceil(Math.log2(N)))
+  const CW = Math.max(1, Math.ceil(Math.log2(CPS)))
+  const top = 'led_driver'
+
+  const spec = {
+    title: 'LED Driver (' + N + ' LEDs, chaser)',
+    summary: 'A chasing LED driver for ' + N + ' LEDs. One LED is lit at a time, and the lit LED walks across the bank and back again — 0, 1, 2, ... ' + (N - 1) + ', ' + (N - 2) + ', ... 1, 0, 1, ... — like a running light. Each position is shown for ' + CPS + ' clocks.',
+    inputs: [
+      { name: 'clk', width: 1, description: 'Clock' },
+      { name: 'reset', width: 1, description: 'Resets the lit LED to position 0' },
+    ],
+    outputs: [
+      { name: 'leds', width: N, description: 'One-hot — the currently lit LED' },
+    ],
+    behavior: [
+      'The lit LED moves one position every ' + CPS + ' clocks.',
+      'At the top end (LED ' + (N - 1) + ') it turns around and walks back down; at the bottom end (LED 0) it turns around and walks back up.',
+      'Only one LED is ever lit at a time.',
+    ],
+  }
+
+  const verilog_code =
+    header([
+      'ChipTwin generated design',
+      'Design: ' + spec.title,
+      'Clocked: position moves on the rising clock edge',
+    ]) +
+    'module ' + top + ' (\n' +
+    '    input  clk,\n' +
+    '    input  reset,\n' +
+    '    output reg [' + (N - 1) + ':0] leds\n' +
+    ');\n' +
+    '    reg [' + (PW - 1) + ':0] pos;\n' +
+    '    reg dir;\n' +
+    '    reg [' + (CW - 1) + ':0] clk_count;\n' +
+    '\n' +
+    '    always @* begin\n' +
+    '        leds = ' + N + '\'d0;\n' +
+    '        leds[pos] = 1\'b1;\n' +
+    '    end\n' +
+    '\n' +
+    '    always @(posedge clk or posedge reset) begin\n' +
+    '        if (reset) begin\n' +
+    '            pos <= ' + PW + '\'d0;\n' +
+    '            dir <= 1\'b0;\n' +
+    '            clk_count <= ' + CW + '\'d0;\n' +
+    '        end else if (clk_count == ' + CPS + ' - 1) begin\n' +
+    '            clk_count <= ' + CW + '\'d0;\n' +
+    '            if (dir == 1\'b0) begin\n' +
+    '                if (pos == ' + (N - 1) + ') begin dir <= 1\'b1; pos <= pos - 1; end\n' +
+    '                else pos <= pos + 1;\n' +
+    '            end else begin\n' +
+    '                if (pos == 0) begin dir <= 1\'b0; pos <= pos + 1; end\n' +
+    '                else pos <= pos - 1;\n' +
+    '            end\n' +
+    '        end else begin\n' +
+    '            clk_count <= clk_count + 1;\n' +
+    '        end\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  const cycles = (2 * (N - 1) + 1) * CPS
+  const testbench_code = 'module testbench;\n' +
+    '    reg clk, reset;\n' +
+    '    wire [' + (N - 1) + ':0] leds;\n' +
+    '    integer i;\n' +
+    '\n' +
+    '    ' + top + ' uut (.clk(clk), .reset(reset), .leds(leds));\n' +
+    '\n' +
+    '    initial clk = 0;\n' +
+    '    always #5 clk = ~clk;\n' +
+    '\n' +
+    '    initial begin\n' +
+    '        reset = 1;\n' +
+    '        #12 reset = 0;\n' +
+    '        for (i = 0; i < ' + cycles + '; i = i + 1) begin\n' +
+    '            @(posedge clk); #1 $display("leds=%d", leds);\n' +
+    '        end\n' +
+    '        $finish;\n' +
+    '    end\n' +
+    'endmodule\n'
+
+  return { top_module: top, spec, verilog_code, testbench_code }
+}
 const GENERATORS = {
   counter: genCounter,
   threshold_alarm: genThresholdAlarm,
@@ -4442,6 +4776,9 @@ const GENERATORS = {
    freq_divider: genFreqDivider,
   pulse_generator: genPulseGenerator,
   digital_clock: genDigitalClock,
+   pwm_deadtime: genPwmDeadtime,
+  seven_seg_mux: genSevenSegMux,
+  led_driver: genLedDriver,
 }
 
 export function generateDesign(templateId, rawParams) {

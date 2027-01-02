@@ -856,6 +856,63 @@ const CHECKS = {
     })
     return problems
   },
+   pwm_deadtime(lines, p) {
+    const rows = matches(lines, /^pwm_h=\s*([01])\s+pwm_l=\s*([01])$/)
+    if (rows.length !== 32) return [`expected 32 result lines, got ${rows.length}`]
+    const period = 1 << p.width
+    const duty = 1 << (p.width - 1)
+    const problems = []
+    let counter = 0, rawPrev = 0, dtCount = 0, pwmH = 0, pwmL = 0
+    rows.forEach((m, i) => {
+      const raw = counter < duty ? 1 : 0
+      const rise = raw && !rawPrev
+      const fall = !raw && rawPrev
+      rawPrev = raw
+      counter = (counter + 1) % period
+      if (rise) { pwmL = 0; dtCount = 1 }
+      else if (fall) { pwmH = 0; dtCount = 1 }
+      else if (dtCount !== 0) {
+        if (dtCount === p.dead_time) { dtCount = 0; if (raw) pwmH = 1; else pwmL = 1 }
+        else dtCount++
+      }
+      if (parseInt(m[1], 10) !== pwmH) problems.push(`line ${i + 1}: pwm_h should be ${pwmH} but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== pwmL) problems.push(`line ${i + 1}: pwm_l should be ${pwmL} but was ${m[2]}`)
+      if (m[1] === '1' && m[2] === '1') problems.push(`line ${i + 1}: pwm_h and pwm_l are both 1 — shoot-through!`)
+    })
+    return problems
+  },
+
+  seven_seg_mux(lines, p) {
+    const rows = matches(lines, /^sel=\s*(\d+)\s+seg=\s*(\d+)$/)
+    const want = p.num_digits * p.clocks_per_digit * 2
+    if (rows.length !== want) return [`expected ${want} result lines, got ${rows.length}`]
+    const GLYPHS = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
+    const vals = [2, 5, 1, 0, 3, 7, 9, 4].slice(0, p.num_digits)
+    const problems = []
+    rows.forEach((m, i) => {
+      const idx = Math.floor((i + 1) / p.clocks_per_digit) % p.num_digits
+      const wantSel = 1 << idx
+      const wantSeg = GLYPHS[vals[idx]]
+      if (parseInt(m[1], 10) !== wantSel) problems.push(`line ${i + 1}: sel should be ${wantSel} (digit ${idx}) but was ${m[1]}`)
+      if (parseInt(m[2], 10) !== wantSeg) problems.push(`line ${i + 1}: seg should be ${wantSeg} (glyph for ${vals[idx]}) but was ${m[2]}`)
+    })
+    return problems
+  },
+
+  led_driver(lines, p) {
+    const rows = matches(lines, /^leds=\s*(\d+)$/)
+    const want = (2 * (p.num_leds - 1) + 1) * p.clocks_per_step
+    if (rows.length !== want) return [`expected ${want} result lines, got ${rows.length}`]
+    const problems = []
+    rows.forEach((m, i) => {
+      const step = Math.floor((i + 1) / p.clocks_per_step)
+      let pos = step % (2 * (p.num_leds - 1))
+      if (pos >= p.num_leds) pos = 2 * (p.num_leds - 1) - pos
+      const wantLeds = 1 << pos
+      if (parseInt(m[1], 10) !== wantLeds) problems.push(`line ${i + 1}: leds should be ${wantLeds} (LED ${pos}) but was ${m[1]}`)
+    })
+    return problems
+  },
 }
 
 export function runChecks(templateId, params, lines, waveform) {

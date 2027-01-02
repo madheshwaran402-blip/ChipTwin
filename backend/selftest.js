@@ -77,6 +77,9 @@ const VARIANTS = {
    freq_divider: [{ divide: 2 }],
   pulse_generator: [{ pulse_width: 2 }],
   digital_clock: [{ clocks_per_second: 2 }],
+  pwm_deadtime: [{ width: 2, dead_time: 1 }],
+  seven_seg_mux: [{ num_digits: 2 }],
+  led_driver: [{ num_leds: 4, clocks_per_step: 2 }],
 }
 
 // One deliberate bug per template. The checks MUST fail on the broken version.
@@ -247,6 +250,18 @@ const MUTATIONS = {
   digital_clock: {
     describe: 'the minute rolls over one second early',
     apply: (v) => v.replace('seconds == 59', 'seconds == 58'),
+  },
+   pwm_deadtime: {
+    describe: 'the dead-time is one clock too long',
+    apply: (v) => v.replace('dt_count == 2', 'dt_count == 3'),
+  },
+  seven_seg_mux: {
+    describe: 'the glyph for 2 is wrong',
+    apply: (v) => v.replace("4'd2: seg = 7'b1011011;", "4'd2: seg = 7'b1011010;"),
+  },
+  led_driver: {
+    describe: 'the chaser does not turn around at the top end',
+    apply: (v) => v.replace("dir <= 1'b1;", "dir <= 1'b0;"),
   },
 }
 
